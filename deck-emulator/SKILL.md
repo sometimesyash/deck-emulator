@@ -1,3 +1,8 @@
+---
+name: deck-emulator
+description: 'Build a new PowerPoint deck inside the design system of an existing one. Use whenever the user supplies a reference or template .pptx and asks for a new presentation built in its style: "make a deck like this one", "use this template", "emulate this design", "here is a deck I like, build mine to match", or when a brand or pitch template must be applied to new content. Decomposes the template into a design spec covering fonts, palette, margins, type scale, motifs, the per-region word budget, the way the template writes, and the way it draws. Measures voice rather than prescribing it: the template governs form (capitalisation, terminal punctuation, sentence shape, block length) while the writer''s own prose governs register (rhythm, person, vocabulary), and the stacked-fragment declarative that makes decks read as AI-written is blocked unless the template genuinely uses it. Extracts the graphical language too, so corner radii, stroke weights, rules, image treatment and depth carry across instead of being invented. Plans content with a content-architect agent, gates it on both word budget and voice, builds with python-pptx, then inspects with a deterministic audit and a separate QA agent that looks at rendered slides. Do NOT use for light edits to an existing deck; that is the pptx skill.'
+---
+
 # Deck Emulator
 
 Take a presentation whose design already works, decompose it into a design
