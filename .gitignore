@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+designspec.json
+plan.json
+out.pptx
+render/
+*.tmp
