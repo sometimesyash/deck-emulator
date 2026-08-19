@@ -27,18 +27,80 @@ Split it.
 
 ---
 
-## 2. One idea per slide
+## 2. Voice is measured, never prescribed
+
+This is the principle that replaced the worst part of version 1.
+
+The skill used to instruct the writing agent: *"Titles are sentences, not
+labels. 'Two reasonable people. One permitted answer.' beats 'Problem
+Analysis'. A title should be arguable."*
+
+Two things were wrong with that.
+
+It was one person's taste, presented as a rule and applied to every template
+regardless of what the template did. Point it at a deck whose headings are
+"The Problem", "Business Model", "Next Steps" and it would replace them with
+epigrams, and the result read as somebody else's deck however well the colours
+matched.
+
+Worse, the exemplar is itself the tell. Two verbless fragments stacked with
+full stops for rhetorical weight is the single most recognisable signature of
+generated prose. The skill was mandating the exact construction that makes a
+deck look machine-made. Measured on a real build: the template used it in 0
+percent of blocks, the output in 31 percent.
+
+So: **nothing about phrasing is prescribed here.** Two corpora are measured
+and blended.
+
+```
+TEMPLATE  ->  FORM      capitalisation, terminal punctuation, sentence shape,
+                        block length, whether stacked fragments occur at all
+WRITER    ->  REGISTER  rhythm, person, contractions, vocabulary, punctuation
+```
+
+**Form wins on conflict.** A register violation reads as a quirk. A form
+violation reads as a broken template.
+
+The corollary is uncomfortable and worth stating plainly: if the template
+writes flat noun-phrase labels, write flat noun-phrase labels. Do not improve
+them. The improvement is what gives the deck away.
+
+Full detail in `reference/voice.md`.
+
+---
+
+## 3. Graphics are part of the system, not decoration
+
+A design system is not a palette and two typefaces. It is also every decision
+about what gets drawn: square corners or soft, outlines or none, cropped
+photographs or full bleed, flat or shadowed.
+
+Version 1 measured none of this, so emulated decks inherited the colours and
+then invented their own graphics. Rounded cards with drop shadows over a
+hard-edged flat template is the usual outcome, and it reads as a different
+deck at a glance.
+
+`d.shape()`, `d.line()`, `d.rule()` and `d.image()` bind to the extracted
+graphics. Use them rather than drawing directly, and the deck cannot drift.
+
+Full detail in `reference/graphics.md`.
+
+---
+
+## 4. One idea per slide
 
 If the title needs "and", it is two slides. If you cannot say in one line why a
 slide exists, cut it.
 
-The test: cover the body text and read only the title. If the deck still makes
-sense, the structure is sound. If the titles are a list of nouns
-("Background", "Approach", "Results"), the deck has no argument.
+The test: cover the body text and read only the titles. If the deck still makes
+sense, the structure is sound.
+
+Note that this is a structural test, not a stylistic one. Whether those titles
+are claims or labels is the template's business, not yours.
 
 ---
 
-## 3. Every slide earns a visual
+## 5. Every slide earns a visual
 
 A diagram, a chart, a photograph, a filled band, a large number, a table. Not
 decoration: the thing that carries the slide.
@@ -46,11 +108,13 @@ decoration: the thing that carries the slide.
 Title-plus-bullets is not a slide, it is a document someone is reading aloud.
 
 If you cannot name the visual, the slide should be merged or cut. That is why
-`check_plan.py` warns when a planned slide has no `visual` field.
+`check_plan.py` warns when a planned slide has no `visual` field, and why
+`audit.py` warns when the built deck comes out materially barer than the
+template it copied.
 
 ---
 
-## 4. Whitespace is content
+## 6. Whitespace is content
 
 The commonest instinct when a slide looks empty is to add. Resist it.
 
@@ -62,18 +126,18 @@ region is cramped while another is bare in a way that reads as accident.
 
 ---
 
-## 5. Commit to the motif
+## 7. Commit to the motif
 
-Whatever the template does distinctively — filled bands as headers, rounded
-photo frames, oversized numerals, a rule across the top — do it on every slide
-where it applies.
+Whatever the template does distinctively, do it on every slide where it
+applies. Motifs are now derived from measurement rather than guessed at, so
+the list in `designspec.json` is specific to the template in front of you.
 
 A motif on three slides out of sixteen looks like a mistake. On all sixteen it
 looks like a system. Half-commitment is worse than not doing it.
 
 ---
 
-## 6. One dominant colour
+## 8. One dominant colour
 
 Roughly 60 to 70 percent of the visual weight goes to one colour, with one
 supporting tone and one sharp accent used rarely.
@@ -83,11 +147,9 @@ The extractor ranks the palette by weight, so `d.ink` is the dominant colour,
 accent for one thing per deck. If it appears on every slide it is no longer an
 accent, it is a third body colour.
 
-Never give colours equal weight.
-
 ---
 
-## 7. Alignment and structure
+## 9. Alignment and structure
 
 - Left-align prose. Centre only titles and short labels.
 - Never use a literal margin value. Use `d.M` so the frame stays the
@@ -98,7 +160,7 @@ Never give colours equal weight.
 
 ---
 
-## 8. Type hierarchy must be unmissable
+## 10. Type hierarchy must be unmissable
 
 If a title is not obviously about three times the body size, the hierarchy is
 not working. Timid size contrast is the mark of an amateur deck.
@@ -107,62 +169,56 @@ Use the extracted `type_scale`. It already encodes the ratio the designer used.
 
 ---
 
-## 9. Things that mark a deck as machine-made
+## 11. Things that mark a deck as machine-made
 
-- **A thin accent rule under every heading.** The single clearest tell.
+Structural and graphical tells. The verbal ones are handled by measurement, so
+they are not listed here as taste.
+
+- **A thin accent rule under every heading**, on a template that has no rules.
+  The single clearest tell, which is why `audit.py` treats it as blocking.
+- Rounded corners and drop shadows on a flat, hard-edged design.
+- Charts in matplotlib's default palette on a monochrome deck.
 - Every slide the same layout.
 - Every list exactly three items.
-- Every sentence roughly the same length.
-- Titles that are category labels rather than claims.
 - Icons in circles on every row without exception.
 - Perfectly balanced two-column layouts on every content slide.
+- Stretched photographs. Cropping is free; distortion is unmissable.
 
 ---
 
-## 10. Keeping it human
+## 12. Keeping it human
 
-Uniformity, not ugliness, is what gives a generated deck away. Specifically:
+Uniformity, not ugliness, is what gives a generated deck away.
 
 **Vary the rhythm.** Two dense slides then one with six words. A deck evenly
 paced from start to finish is exhausting to sit through, even when every
 individual slide is fine.
 
 **Let sentence lengths be uneven.** Real prose puts a four-word sentence next
-to a twenty-word one. Matched lengths read as generated even when the content
-is good.
+to a twenty-word one. This is measurable: the coefficient of variation of
+sentence length sits around 0.5 to 0.8 in human writing and near 0.25 in
+generated writing. The audit checks it.
 
 **Do not enumerate everything.** Not every group of ideas is a three-column
 grid. Some ideas are one sentence in the middle of an empty slide, and that
 slide will be the one people remember.
 
-**Say the awkward thing.** A slide admitting what is unfinished, what failed,
-or what you are still unsure about earns trust for everything else. Decks that
-claim total success are not believed.
-
-**Titles should be arguable.** "Two reasonable people. One permitted answer."
-invites disagreement. "Problem Analysis" invites nothing.
-
-**Banned constructions**, because they appear in machine prose far more than in
-human prose:
-
-- em dashes
-- "it's not X, it's Y"
-- "leverage", "unlock", "harness", "empower", "seamless", "robust"
-- "at its core", "in today's landscape", "the reality is"
-- heading-colon-subheading titles
-- any sentence that would work unchanged in a deck on a different subject
-
 **The specificity test.** Take any sentence and ask whether it could appear in
-someone else's deck about something else. If yes, it is filler. Replace it with
-the specific fact it was standing in for.
+someone else's deck about something else. If yes, it is filler. Replace it
+with the specific fact it was standing in for.
+
+This is the only writing instruction left in this file, because it is about
+whether a sentence carries information rather than about whether it sounds
+good. Everything else comes from the measurement.
 
 ---
 
-## 11. Charts and diagrams
+## 13. Charts and diagrams
 
 Match the deck, not the plotting library's defaults.
 
-- Use the extracted palette only. Monochrome if the template is monochrome.
+- Start from `d.chart_style()`, which returns rcParams bound to the palette
+  and the template's body face.
 - Transparent background so the slide colour shows through.
 - Kill the top and right spines, and usually the left.
 - Put data labels inside bars when a reference line crosses the plot area,
@@ -177,12 +233,14 @@ is the most common cause of a new overlap.
 
 ---
 
-## 12. The order of operations
+## 14. The order of operations
 
 Content first, geometry second, polish last.
 
 Writing to fit a layout produces padded prose. Laying out to fit written
-content produces cramped slides. The correct sequence is: architect the words
-to budget, then build the geometry around them, then adjust.
+content produces cramped slides. The correct sequence is: measure the voice,
+architect the words to budget in that voice, then build the geometry around
+them, then adjust.
 
-This is why the word-budget gate sits before the builder and not after.
+This is why both the word-budget gate and the voice gate sit before the
+builder and not after.

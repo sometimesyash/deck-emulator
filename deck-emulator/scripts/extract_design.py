@@ -16,12 +16,19 @@ import argparse
 import json
 import re
 import statistics
+import sys
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from pptx import Presentation
 from pptx.util import Emu
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from graphics import extract_graphics
+from voice import derive_rules
+from voice import profile as voice_profile
 
 EMU_PER_INCH = 914400
 NS = {
@@ -177,6 +184,13 @@ def classify(entry: dict, sizes_on_slide: list[float], slide_h: float) -> str:
 
     if size >= biggest * 0.85 and size >= median * 1.5:
         return "title"
+    # Short uppercase blocks are eyebrows and column headers, whatever their
+    # size relative to the slide median. Sizing alone misfiles them as body on
+    # any slide whose median is dragged down by other small type, and once
+    # they land in the body bucket they wreck the measured prose voice: a
+    # paragraph role reported as ALL CAPS at one word per block.
+    if is_caps and n_words <= 8 and size < biggest * 0.55:
+        return "label" if top > slide_h * 0.12 else "nav"
     if is_caps and size <= median * 0.85 and n_words <= 8:
         return "label" if top > slide_h * 0.12 else "nav"
     if size >= median * 1.12 and n_words <= 12:
@@ -184,6 +198,10 @@ def classify(entry: dict, sizes_on_slide: list[float], slide_h: float) -> str:
     if n_words >= 18:
         return "body"
     if size <= median * 0.8:
+        return "caption"
+    # A short block at body size is a caption or a stub, not prose. Calling it
+    # body pollutes the word budget and the voice profile alike.
+    if n_words <= 4 and size < biggest * 0.5:
         return "caption"
     return "body"
 
@@ -410,6 +428,20 @@ def extract(path: Path, verbose=False) -> dict:
                                "with your own nav or page numbers, keep the "
                                "position and weight."})
 
+    # --- how the template actually WRITES. Form only: capitalisation,
+    #     terminal punctuation, sentence shape, block length. The register
+    #     (rhythm, person, vocabulary) is blended in later from the writer's
+    #     own prose by voicebrief.py, because register belongs to a human and
+    #     not to a design system.
+    voice_spec = voice_profile(content)
+    voice_rules = derive_rules(voice_spec, None)
+
+    # --- the graphical language: geometry, corners, strokes, rules, image
+    #     treatment, charts, tables, depth. Motifs are derived from these
+    #     measurements rather than guessed at.
+    gfx, gfx_motifs = extract_graphics(prs, slide_w, slide_h)
+    motifs.extend(gfx_motifs)
+
     title_sizes = [e["font_size"] for e in content
                    if e["role"] == "title" and e["font_size"]]
     body_sizes = [e["font_size"] for e in content
@@ -438,6 +470,9 @@ def extract(path: Path, verbose=False) -> dict:
             "body_pt": [min(body_sizes), max(body_sizes)] if body_sizes else None,
         },
         "word_budget": budget,
+        "voice": voice_spec,
+        "voice_rules": voice_rules,
+        "graphics": gfx,
         "motifs": motifs,
         "density": {
             "words_per_slide_median": int(statistics.median(
@@ -493,6 +528,44 @@ def main():
               f"ceiling {b['ceiling_words']:>3}  "
               f"(n={b['samples']}, {b['font_pt_median']}pt, "
               f"range {b['words_min']}-{b['words_max']}){flag}")
+    v = spec["voice"]["by_role"]
+    vr = spec["voice_rules"]
+    print("\nVOICE (how the template actually writes)")
+    for role in ("title", "subhead", "body", "label", "caption"):
+        p = v.get(role)
+        if not p:
+            continue
+        print(f"  {role:<9} {p['capitalisation']['dominant']:<9} "
+              f"{p['terminal_punctuation']['dominant']:<11} "
+              f"fragments {p['shape']['fragment_rate']:.0%}  "
+              f"{p['rhythm']['words_per_block_median']}w median")
+    for ex in (v.get("title", {}).get("exemplars") or [])[:3]:
+        print(f"    title e.g. {ex!r}")
+    bs = vr["template_big_statement_rate"]
+    print(f"  stacked-fragment declaratives {bs:.0%} -> "
+          f"{'permitted at that rate' if vr['big_statement_allowed'] else 'FORBIDDEN in the output'}")
+    if vr["banned_punctuation"]:
+        print(f"  never use   {', '.join(vr['banned_punctuation'])}")
+
+    g = spec["graphics"]
+    print("\nGRAPHICS")
+    print(f"  corners     {g['corners']['style']}"
+          + (f" at {g['corners']['radius_pct']}% radius" if g['corners']['radius_pct'] else ""))
+    print(f"  stroke      {g['stroke']['used_rate']:.0%} of shapes"
+          + (f", {g['stroke']['dominant_width_pt']}pt" if g['stroke']['dominant_width_pt'] else ""))
+    print(f"  rules       {g['rules']['count']}"
+          + (f" at {g['rules']['weight_pt']}pt, {g['rules']['orientation']}"
+             if g['rules']['count'] else ""))
+    print(f"  images      {g['images']['count']}"
+          + (f", {g['images']['dominant_aspect']}, "
+             f"{', '.join(g['images']['treatments']) or 'untreated'}"
+             if g['images']['count'] else ""))
+    print(f"  depth       shadows on {g['effects']['shadow_rate']:.0%} of shapes"
+          f"{', gradients present' if g['fills']['gradient_used'] else ', flat fills'}")
+    if g["charts"]["count"] or g["tables"]["count"]:
+        print(f"  native      {g['charts']['count']} chart(s), "
+              f"{g['tables']['count']} table(s)")
+
     print(f"\nwrote {args.out}")
 
 

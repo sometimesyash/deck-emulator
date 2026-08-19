@@ -5,7 +5,7 @@
 ```python
 import sys
 sys.path.insert(0, "<skill>/scripts")
-from deckkit import Deck, BudgetError
+from deckkit import Deck, BudgetError, GraphicsError
 
 d = Deck("designspec.json", template="TEMPLATE.pptx")
 ```
@@ -31,6 +31,13 @@ drafting, never for the final build.
 | `d.accent` | sharp accent. Use once per deck |
 | `d.muted` | grey for captions and labels |
 | `d.head_face`, `d.body_face` | typefaces |
+| `d.corner_style` | `square` or `rounded` |
+| `d.corner_radius_pct` | corner radius the designer used |
+| `d.stroke_pt` | dominant outline weight, `None` when nothing is stroked |
+| `d.rule_pt` | hairline rule weight |
+| `d.image_aspect` | the aspect images are cropped to, e.g. `"4:3"` |
+| `d.flat` | `True` when the design uses no shadows |
+| `d.gfx` | the whole graphics block, if you need something not exposed |
 
 ---
 
@@ -38,9 +45,14 @@ drafting, never for the final build.
 
 ```python
 s = d.slide(dark=False)                      # new slide, background filled
-d.rect(s, x, y, w, h, fill=d.tint)           # filled or outlined rectangle
+d.shape(s, x, y, w, h, fill=d.tint)          # template's corners and stroke
+d.rect(s, x, y, w, h, fill=d.tint)           # always square. Prefer shape()
+d.line(s, x1, y1, x2, y2)                    # template's stroke weight
+d.rule(s, y)                                 # hairline, template's weight
+d.image(s, "photo.jpg", x, y, w)             # template's crop and treatment
 d.txt(s, x, y, w, h, "text", size=16, ...)   # raw text box
 d.art(s, "chart.png", cx, cy, maxw, maxh)    # centred, aspect preserved
+d.table(s, rows, x, y, w, h)                 # palette and both typefaces
 d.photo_slot(s, x, y, w, h)                  # grey PHOTO placeholder
 ```
 
@@ -51,18 +63,70 @@ so `-0.035` is tight display type and `0.06` is a spaced-out label), `role`
 
 ---
 
+## Graphics, bound to the template
+
+Use `d.shape()` rather than `d.rect()`. It reads the template's corner
+treatment, stroke weight, dash and shadow rate, so a card drawn on a
+hard-edged flat design comes out hard-edged and flat without you having to
+remember which it was.
+
+```python
+d.shape(s, d.M, 3.0, 4.0, 2.2, fill=d.tint)              # on-system
+d.shape(s, d.M, 3.0, 4.0, 2.2, fill=None, lw=d.stroke_pt) # outlined
+```
+
+Asking for something the template never does raises `GraphicsError`:
+
+```python
+d.shape(s, 1, 1, 3, 2, prst="roundRect")                  # raises on a square template
+d.shape(s, 1, 1, 3, 2, prst="roundRect", allow_offsystem=True)   # deliberate
+```
+
+`d.rule()` warns rather than raises when the template has no rules, because a
+thin accent line under a heading is the commonest tell of a machine-made slide
+and you should know you are adding one.
+
+`d.image()` crops to the template's aspect instead of stretching, and applies
+rounding, border and scrim where the template uses them:
+
+```python
+d.image(s, "photo.jpg", x=d.M, y=2.4, w=5.6)             # cropped, treated
+d.image(s, "photo.jpg", x=0, y=0, w=d.W, h=d.H, scrim=True)   # full bleed
+```
+
+For charts, start from the template's own style:
+
+```python
+import matplotlib.pyplot as plt
+plt.rcParams.update(d.chart_style())
+```
+
+Transparent background, palette colours, template body face, spines stripped.
+Then place with `d.art()`.
+
+Both `d.violations` and `d.gfx_violations` are collected and printed by
+`d.report()`.
+
+---
+
 ## Role helpers
 
 These already carry the right face, size and tracking, and they enforce the
 budget.
 
 ```python
-d.title(s, "Whose Privacy?", y=2.9, size=78, dark=True)
+d.title(s, "The Problem", y=2.9, dark=True)
 d.subhead(s, "Person A", x, y, w)
 d.body(s, "One tight paragraph.", x, y, w)
 d.label(s, "halfway review", x, y)          # small uppercase eyebrow
 d.stat(s, "32.9%", "leak rate", x, y)
 ```
+
+The *wording* you pass is governed by the voice brief, not by these helpers.
+Check `voice_rules.form_by_role` in the spec, or read the FORM table in
+`voicebrief.md`, before writing a single title. A template whose headings are
+Title Case with no full stop wants `"The Problem"`, not `"The problem."` and
+certainly not `"Two reasonable people. One permitted answer."`
 
 Over-long text raises `BudgetError`. To override:
 
@@ -164,18 +228,18 @@ NAV = "your deck title"
 def chrome(s, label, n, dark=False):
     d.label(s, NAV, d.M, 0.52)
     d.label(s, label, d.W - d.M - 9, 0.52, w=9, align=2)   # 2 = right
-    d.rect(s, d.M, 0.95, d.W - 2 * d.M, 0.012,
-           fill=d.tint if not dark else None)
+    d.rule(s, 0.95)                                        # only if the
+                                                           # template has rules
     d.txt(s, d.W - d.M - 2, d.H - 0.82, 2, 0.35, f"{n:02d}", size=13,
           font=d.head_face, color=d.muted, bold=True, align=2)
 
 s = d.slide(dark=True)
-d.title(s, "Whose Privacy?", y=2.9, size=78, dark=True)
+d.title(s, "The Problem", y=2.9, dark=True)
 
 s = d.slide()
 chrome(s, "the setting", 2)
 d.label(s, "the setting", d.M, 1.32)
-d.title(s, "Agents now act\non your behalf.", w=8.4)
+d.title(s, "How Agents Act", w=8.4)
 d.body(s, "One paragraph.", d.M, 5.05, 8.0)
 d.art(s, "diagram.png", 14.75, 5.95, 8.5, 8.0)
 

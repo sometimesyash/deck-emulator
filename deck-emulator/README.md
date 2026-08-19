@@ -3,9 +3,9 @@
 Build a new PowerPoint deck inside the design system of an existing one.
 
 Give it a template you like and some source material. It reads the template's
-fonts, palette, margins, type scale, motifs and word budget, plans your content
-to fit, builds the deck, then checks its own work with a script and a separate
-QA agent.
+fonts, palette, margins, type scale, motifs, word budget, **the way it writes**
+and **the way it draws**, plans your content to fit, builds the deck, then
+checks its own work with a script and a separate QA agent.
 
 Works on **Scout**, **Agency** and **Cowork**. Plain Python and markdown, so it
 does not depend on any one runtime's tools.
@@ -36,18 +36,23 @@ Requirements:
 
 ```bash
 pip install python-pptx pillow matplotlib
+pip install python-docx      # optional, for voice profiling from .docx
 ```
 
 Rendering needs PowerPoint (Windows) or LibreOffice plus `pdftoppm`.
 
-Confirm the install works end to end:
+### Optional: confirm the install
 
 ```bash
-python scripts/selftest.py SOME_TEMPLATE.pptx
+python scripts/selftest.py
 ```
 
-It runs extract, build, budget enforcement and audit, and should print
-`SMOKE TEST PASSED`.
+Not part of building a deck. It generates its own synthetic template, so it
+never touches your files, and runs the whole chain: extract, voice profiling,
+the voice brief, both gates, budget and graphics enforcement, build and audit.
+Prints `SMOKE TEST PASSED`.
+
+Pass a `.pptx` to test against a real template instead. It works on a copy.
 
 ---
 
@@ -61,40 +66,84 @@ Just ask, in whichever runtime:
 It also triggers on "make a deck in the style of this one", "use this
 template", "apply our brand template to these notes", and similar.
 
+To have it sound like you rather than like nobody in particular, point it at
+some of your own writing first:
+
+```bash
+python scripts/voiceprint.py ~/decks ~/notes -o uservoice.json
+```
+
 ---
 
 ## Why it exists
 
 Most template emulation copies the font and the hex codes and still comes out
-wrong. The reason is almost never colour, it is **volume**.
+wrong. Three reasons, in order of how often they bite.
 
-A designer who drew a title slot for two words balanced the whitespace, the
-leading and the image against two words. Put nine words there and the design is
-broken even though every colour is correct.
+**Volume.** A designer who drew a title slot for two words balanced the
+whitespace, the leading and the image against two words. Put nine words there
+and the design is broken even though every colour is correct. Measured against
+a hand-built deck from the same template: 83 words per slide against the
+template's 58, titles averaging four words against two.
 
-So the skill measures how many words each region was drawn to hold, and treats
-that as a hard limit. Running it against a deck built by hand from the same
-template: 83 words per slide against the template's 58, titles averaging four
-words against two. Every typeface and colour matched. It still read as busier
-than the original.
+**Voice.** Version 1 of this skill told the writing agent that titles should be
+arguable, and gave it an example: *"Two reasonable people. One permitted
+answer."* That is the stacked-fragment declarative, the single most
+recognisable signature of machine-written prose, and the skill was mandating
+it. Measured on a real build: the template used the construction in **0%** of
+blocks, the output in **31%**. It now measures the template's actual voice and
+blends it with the writer's own, and blocks the construction unless the
+template genuinely uses it.
+
+**Graphics.** Version 1 saw picture bounding boxes and filled rectangles and
+nothing else. So emulated decks inherited the palette and then invented their
+own graphics: rounded cards with drop shadows over a hard-edged flat template.
+It now extracts corner radii, stroke weights, rules, image treatment, depth and
+native charts, and the drawing primitives bind to them.
 
 ---
 
 ## What it does
 
 ```
-1  DECOMPOSE   extract_design.py     template.pptx -> designspec.json
-2  ARCHITECT   content agent         source + spec -> plan.json
-   ............ gate: check_plan.py rejects a wordy plan ............
-3  BUILD       your script + deckkit  plan -> deck.pptx
-4  INSPECT     audit.py, then a QA agent on rendered slides
-5  CORRECT     loop until a full pass finds nothing new
+1  DECOMPOSE   extract_design.py   template.pptx -> designspec.json
+                                   (fonts, palette, budget, voice, graphics)
+2  VOICEPRINT  voiceprint.py       your prose    -> uservoice.json
+   voicebrief.py                   both          -> voicebrief.md
+3  ARCHITECT   content agent       source + spec + voice -> plan.json
+   ...... gate: check_plan.py rejects wordy or off-voice plans ......
+4  BUILD       your script + deckkit  plan -> deck.pptx
+5  INSPECT     audit.py, then a QA agent on rendered slides
+6  CORRECT     loop until a full pass finds nothing new
 ```
 
 Two agents, deliberately in **separate contexts**. The one that writes the deck
 never reviews it, because an author sees what they meant rather than what they
 made. On a real build, self-review passed a slide that a fresh QA agent
 immediately failed for a box overhanging its panel.
+
+---
+
+## Voice: measured, not prescribed
+
+```
+TEMPLATE -> FORM      capitalisation, terminal punctuation, sentence shape,
+                      block length, whether stacked fragments occur at all
+WRITER   -> REGISTER  rhythm, person, contractions, vocabulary, punctuation
+```
+
+**Form wins on conflict.** A register violation reads as a quirk. A form
+violation reads as a broken template.
+
+The uncomfortable corollary, stated plainly: if the template writes flat
+noun-phrase labels like "The Problem" and "Business Model", the deck writes
+flat noun-phrase labels. Do not improve them. The improvement is the tell.
+
+Vocabulary and punctuation bans are derived, not fixed. A phrase is banned only
+when it appears in neither the template nor your own writing, so a template
+that genuinely says "leverage" keeps saying it.
+
+Detail in `reference/voice.md`.
 
 ---
 
@@ -106,8 +155,9 @@ python scripts/specsheet.py spec.json -o sheet.png
 ```
 
 `sheet.png` is a one-page visual of the extraction: canvas, typefaces, palette
-swatches, the word budget as bars, density, motifs. If the sheet looks right,
-the emulation will be right.
+swatches, the word budget as bars, density, the voice table with the
+template's own headings quoted, the graphical language, and motifs. If the
+sheet looks right, the emulation will be right.
 
 ---
 
@@ -129,16 +179,23 @@ without it.
 SKILL.md                        what the agent reads
 install.py                      cross-runtime install
 reference/decompose.md          reading the spec, fixing bad extraction
+reference/voice.md              how voice is measured and blended
+reference/graphics.md           the graphical language, and how to apply it
 reference/build.md              deckkit API, layout patterns, diagrams
 reference/agents.md             the two agent briefs, verbatim
-reference/design-principles.md  the long form, including keeping it human
+reference/design-principles.md  the long form
 scripts/extract_design.py       template -> design spec
+scripts/voice.py                voice measurement library
+scripts/voiceprint.py           your prose -> voiceprint
+scripts/voicebrief.py           spec + voiceprint -> the VOICE brief section
+scripts/graphics.py             graphical language extraction
 scripts/deckkit.py              drawing library bound to the spec
-scripts/check_plan.py           word-budget gate
+scripts/check_plan.py           word-budget and voice gate
 scripts/render.py               pptx -> PNGs
 scripts/audit.py                built deck vs spec
 scripts/specsheet.py            spec -> visual sheet
-scripts/selftest.py             end-to-end test
+scripts/fixture.py              synthetic template for the smoke test
+scripts/selftest.py             optional end-to-end test
 ```
 
 Built August 2026 by Yash Narain.

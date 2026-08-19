@@ -1,7 +1,8 @@
 """deckkit - build slides that obey an extracted design spec.
 
 Import this in a build script. It reads designspec.json and gives you drawing
-primitives already bound to the template's fonts, palette, margin and canvas.
+primitives already bound to the template's fonts, palette, margin, canvas and
+graphical language.
 
 The important behaviour:
 
@@ -11,6 +12,10 @@ The important behaviour:
     somebody else's fallback face on any other machine.
   * txt() refuses text that busts the role's word ceiling unless you pass
     allow_overflow=True. The budget is a wall, not a suggestion.
+  * shape(), line(), rule() and image() default to the template's measured
+    graphics: corner radius, stroke weight, dash, image treatment. You can
+    override any of them, but you cannot silently invent one, which is what
+    made emulated decks drift away from the design they were copying.
   * art() fits images inside a box preserving aspect, so diagrams never
     stretch and never overhang.
 
@@ -19,7 +24,7 @@ Typical use:
     from deckkit import Deck
     d = Deck("designspec.json", template="template.pptx")
     s = d.slide(dark=True)
-    d.title(s, "Whose Privacy?")
+    d.title(s, "The Problem")
     d.body(s, "One short paragraph.", x=d.M, y=4.0, w=8.0)
     d.save("out.pptx")
 """
@@ -40,6 +45,32 @@ try:
 except ImportError:
     Image = None
 
+A_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+
+# Preset geometry names as extracted, mapped to what python-pptx can draw.
+PRST_TO_MSO = {
+    "rect": MSO_SHAPE.RECTANGLE,
+    "roundRect": MSO_SHAPE.ROUNDED_RECTANGLE,
+    "ellipse": MSO_SHAPE.OVAL,
+    "triangle": MSO_SHAPE.ISOSCELES_TRIANGLE,
+    "diamond": MSO_SHAPE.DIAMOND,
+    "rightArrow": MSO_SHAPE.RIGHT_ARROW,
+    "chevron": MSO_SHAPE.CHEVRON,
+    "line": MSO_SHAPE.RECTANGLE,
+    "flowChartProcess": MSO_SHAPE.RECTANGLE,
+    "round1Rect": MSO_SHAPE.ROUND_1_RECTANGLE,
+    "round2SameRect": MSO_SHAPE.ROUND_2_SAME_RECTANGLE,
+    "snip1Rect": MSO_SHAPE.SNIP_1_RECTANGLE,
+    "parallelogram": MSO_SHAPE.PARALLELOGRAM,
+    "hexagon": MSO_SHAPE.HEXAGON,
+    "pentagon": MSO_SHAPE.REGULAR_PENTAGON,
+    "plus": MSO_SHAPE.CROSS,
+    "star5": MSO_SHAPE.STAR_5_POINT,
+    "leftArrow": MSO_SHAPE.LEFT_ARROW,
+    "upArrow": MSO_SHAPE.UP_ARROW,
+    "downArrow": MSO_SHAPE.DOWN_ARROW,
+}
+
 
 def _rgb(hex6: str) -> RGBColor:
     hex6 = hex6.lstrip("#")
@@ -52,6 +83,15 @@ def words(text: str) -> int:
 
 class BudgetError(ValueError):
     pass
+
+
+class GraphicsError(ValueError):
+    """Raised when a drawing call contradicts the template's graphics.
+
+    Deliberately mirrors BudgetError. Word count was enforced from the start
+    and graphics were not, which is why emulated decks came out with rounded
+    cards and drop shadows over hard-edged flat templates.
+    """
 
 
 class Deck:
@@ -76,6 +116,32 @@ class Deck:
         self.accent = _rgb(pal[3]) if len(pal) > 3 else self.ink
         self.muted = RGBColor(0x9A, 0x9D, 0xA5)
         self.palette = pal
+
+        # --- the graphical language. Absent on specs from before graphics
+        #     extraction existed, so every read is defensive and the
+        #     primitives degrade to plain flat rectangles.
+        g = self.spec.get("graphics") or {}
+        self.gfx = g
+        corners = g.get("corners") or {}
+        self.corner_style = corners.get("style", "square")
+        self.corner_radius_pct = corners.get("radius_pct", 0.0) or 0.0
+        stroke = g.get("stroke") or {}
+        self.stroke_pt = stroke.get("dominant_width_pt")
+        self.stroke_rate = stroke.get("used_rate", 0.0)
+        self.stroke_dash = next(iter(stroke.get("dashes") or {"solid": 1}))
+        rules_g = g.get("rules") or {}
+        self.rule_pt = rules_g.get("weight_pt") or 0.75
+        self.rule_span = rules_g.get("median_length_frac") or 1.0
+        img = g.get("images") or {}
+        self.image_aspect = img.get("dominant_aspect")
+        self.image_treatments = img.get("treatments") or {}
+        self.image_rounded = bool(self.image_treatments.get("rounded"))
+        self.image_bordered = bool(self.image_treatments.get("bordered"))
+        self.scrim_used = bool(img.get("scrim_used"))
+        fx = g.get("effects") or {}
+        self.shadow_rate = fx.get("shadow_rate", 0.0)
+        self.flat = self.shadow_rate < 0.05
+        self.gfx_violations = []
 
         if self.needs_template and not template:
             raise ValueError(
@@ -139,7 +205,8 @@ class Deck:
         bg.shadow.inherit = False
         return s
 
-    def rect(self, s, x, y, w, h, fill=None, line=None, lw=1.75):
+    def rect(self, s, x, y, w, h, fill=None, line=None, lw=None):
+        """Plain rectangle. Prefer shape(), which honours template corners."""
         sp = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, In(x), In(y), In(w), In(h))
         if fill is None:
             sp.fill.background()
@@ -150,9 +217,225 @@ class Deck:
             sp.line.fill.background()
         else:
             sp.line.color.rgb = line
-            sp.line.width = Pt(lw)
+            sp.line.width = Pt(lw if lw is not None else (self.stroke_pt or 1.0))
         sp.shadow.inherit = False
         return sp
+
+    # ------------------------------------------------------------- graphics
+    def _apply_radius(self, sp, pct=None):
+        """Set the corner radius to the template's, in its own units.
+
+        adj on a roundRect is 1/100000 of half the shorter side. Getting this
+        from the template rather than accepting PowerPoint's default is most
+        of what makes a card look like it belongs to the deck.
+        """
+        pct = self.corner_radius_pct if pct is None else pct
+        if not pct:
+            return
+        try:
+            for gd in sp._element.find(f"{A_NS}spPr").find(
+                    f"{A_NS}prstGeom").find(f"{A_NS}avLst"):
+                gd.set("fmla", f"val {int(round(pct * 1000))}")
+        except Exception:
+            pass
+
+    def shape(self, s, x, y, w, h, fill=None, line=None, lw=None,
+              prst=None, radius_pct=None, shadow=None, allow_offsystem=False):
+        """A shape in the template's own geometry.
+
+        Defaults to the template's dominant corner treatment, so a hard-edged
+        design stays hard-edged and a soft one stays soft without the builder
+        having to remember which it was.
+        """
+        if prst is None:
+            prst = "roundRect" if self.corner_style == "rounded" else "rect"
+        if (prst == "roundRect" and self.corner_style == "square"
+                and not allow_offsystem):
+            msg = ("rounded shape requested, but every shape in the template "
+                   "is hard-cornered. Pass allow_offsystem=True if this is "
+                   "deliberate.")
+            self.gfx_violations.append(msg)
+            raise GraphicsError(msg)
+
+        mso = PRST_TO_MSO.get(prst, MSO_SHAPE.RECTANGLE)
+        sp = s.shapes.add_shape(mso, In(x), In(y), In(w), In(h))
+        if fill is None:
+            sp.fill.background()
+        else:
+            sp.fill.solid()
+            sp.fill.fore_color.rgb = fill
+
+        if line is None and lw is None:
+            sp.line.fill.background()
+        else:
+            sp.line.color.rgb = line if line is not None else self.ink
+            sp.line.width = Pt(lw if lw is not None else (self.stroke_pt or 1.0))
+            if self.stroke_dash and self.stroke_dash != "solid":
+                try:
+                    ln = sp._element.find(f"{A_NS}spPr").find(f"{A_NS}ln")
+                    d = ln.makeelement(f"{A_NS}prstDash", {"val": self.stroke_dash})
+                    ln.append(d)
+                except Exception:
+                    pass
+
+        want_shadow = self.shadow_rate >= 0.15 if shadow is None else shadow
+        sp.shadow.inherit = bool(want_shadow)
+        if prst in ("roundRect", "round1Rect", "round2SameRect"):
+            self._apply_radius(sp, radius_pct)
+        return sp
+
+    def line(self, s, x1, y1, x2, y2, color=None, lw=None, dash=None):
+        """A straight line at the template's stroke weight."""
+        from pptx.util import Emu
+        cx = s.shapes.add_connector(1, In(x1), In(y1), In(x2), In(y2))
+        cx.line.color.rgb = color if color is not None else self.ink
+        cx.line.width = Pt(lw if lw is not None else (self.stroke_pt or self.rule_pt))
+        d = dash or self.stroke_dash
+        if d and d != "solid":
+            try:
+                ln = cx._element.find(f"{A_NS}spPr").find(f"{A_NS}ln")
+                ln.append(ln.makeelement(f"{A_NS}prstDash", {"val": d}))
+            except Exception:
+                pass
+        return cx
+
+    def rule(self, s, y, x=None, w=None, color=None, lw=None):
+        """A horizontal hairline of the kind the template uses.
+
+        Only reach for this if the template actually has rules. A thin accent
+        line under a heading is the clearest tell of a machine-made slide when
+        the design never had one, so calling this on a template with no rules
+        warns rather than silently obliging.
+        """
+        if not (self.gfx.get("rules") or {}).get("count"):
+            self.gfx_violations.append(
+                "rule() called but the template draws no rules. A hairline "
+                "under a heading is the commonest machine-made tell.")
+        x = self.M if x is None else x
+        w = (self.W - 2 * self.M) * self.rule_span if w is None else w
+        return self.line(s, x, y, x + w, y, color=color,
+                         lw=lw if lw is not None else self.rule_pt)
+
+    def image(self, s, img, x, y, w, h=None, crop_to_aspect=True,
+              rounded=None, border=None, scrim=None, scrim_opacity=0.45):
+        """Place an image with the template's own treatment.
+
+        Handles the parts that get forgotten: cropping to the aspect the
+        designer actually used, matching corner rounding, and laying a scrim
+        under text when the template protects its type that way.
+        """
+        img = str(img)
+        aspect = None
+        if self.image_aspect and ":" in str(self.image_aspect):
+            try:
+                a, b = str(self.image_aspect).split(":")
+                aspect = float(a) / float(b)
+            except (ValueError, ZeroDivisionError):
+                aspect = None
+        if h is None:
+            h = w / aspect if aspect else w * 0.5625
+
+        pic = s.shapes.add_picture(img, In(x), In(y), width=In(w), height=In(h))
+
+        if crop_to_aspect and Image is not None:
+            try:
+                with Image.open(img) as im:
+                    iw, ih = im.size
+                want, have = w / h, iw / ih
+                if abs(want - have) > 0.01:
+                    # Crop rather than stretch. A distorted photograph is the
+                    # most visible defect a deck can carry.
+                    if have > want:
+                        c = (1 - want / have) / 2
+                        pic.crop_left = pic.crop_right = c
+                    else:
+                        c = (1 - have / want) / 2
+                        pic.crop_top = pic.crop_bottom = c
+            except Exception:
+                pass
+
+        if self.image_rounded if rounded is None else rounded:
+            try:
+                sp_pr = pic._element.find(f"{A_NS}spPr")
+                geom = sp_pr.find(f"{A_NS}prstGeom")
+                if geom is not None:
+                    sp_pr.remove(geom)
+                g = sp_pr.makeelement(f"{A_NS}prstGeom", {"prst": "roundRect"})
+                av = g.makeelement(f"{A_NS}avLst", {})
+                gd = av.makeelement(f"{A_NS}gd", {
+                    "name": "adj",
+                    "fmla": f"val {int(round((self.corner_radius_pct or 6) * 1000))}"})
+                av.append(gd)
+                g.append(av)
+                sp_pr.insert(0, g)
+            except Exception:
+                pass
+
+        if self.image_bordered if border is None else border:
+            pic.line.color.rgb = self.ink
+            pic.line.width = Pt(self.stroke_pt or 1.0)
+
+        if (self.scrim_used if scrim is None else scrim):
+            sc = self.rect(s, x, y, w, h, fill=self.ink)
+            try:
+                sf = sc._element.find(f"{A_NS}spPr").find(f"{A_NS}solidFill")
+                clr = sf.find(f"{A_NS}srgbClr")
+                clr.append(clr.makeelement(
+                    f"{A_NS}alpha",
+                    {"val": str(int(round(scrim_opacity * 100000)))}))
+            except Exception:
+                pass
+        return pic
+
+    def chart_style(self):
+        """matplotlib rcParams bound to this template.
+
+        Charts drawn at library defaults are the loudest way a deck announces
+        that its graphics were generated elsewhere: wrong palette, wrong
+        typeface, a white box sitting on a coloured slide.
+        """
+        pal = ["#" + c for c in self.palette[:6]] or ["#000000"]
+        return {
+            "font.family": "sans-serif",
+            "font.sans-serif": [self.body_face or "Arial", "Arial"],
+            "figure.facecolor": "none",
+            "axes.facecolor": "none",
+            "savefig.facecolor": "none",
+            "savefig.transparent": True,
+            "axes.edgecolor": pal[0],
+            "axes.labelcolor": pal[0],
+            "text.color": pal[0],
+            "xtick.color": pal[0],
+            "ytick.color": pal[0],
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "axes.spines.left": False,
+            "axes.grid": False,
+            "axes.prop_cycle": __import__("cycler").cycler(color=pal),
+            "legend.frameon": False,
+            "figure.dpi": 200,
+            "axes.linewidth": self.stroke_pt or 0.8,
+        }
+
+    def table(self, s, rows_data, x, y, w, h, header=True):
+        """A table in the template's palette and faces."""
+        n_r, n_c = len(rows_data), max(len(r) for r in rows_data)
+        gt = s.shapes.add_table(n_r, n_c, In(x), In(y), In(w), In(h)).table
+        for i, row in enumerate(rows_data):
+            for j in range(n_c):
+                cell = gt.cell(i, j)
+                cell.text = str(row[j]) if j < len(row) else ""
+                cell.fill.solid()
+                is_head = header and i == 0
+                cell.fill.fore_color.rgb = self.ink if is_head else self.paper
+                for p in cell.text_frame.paragraphs:
+                    for r in p.runs:
+                        r.font.size = Pt(12)
+                        r.font.name = self.head_face if is_head else self.body_face
+                        r.font.bold = is_head
+                        r.font.color.rgb = self.paper if is_head else self.ink
+        return gt
+
 
     def txt(self, s, x, y, w, h, text, size=18, font=None, color=None,
             bold=False, align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP,
@@ -286,4 +569,15 @@ class Deck:
             lines += ["  " + v for v in self.violations]
         else:
             lines.append("budget warnings : none")
+        if self.gfx_violations:
+            lines.append(f"graphics warnings: {len(self.gfx_violations)}")
+            lines += ["  " + v for v in self.gfx_violations]
+        else:
+            lines.append("graphics warnings: none")
+        if self.gfx:
+            lines.append(
+                f"graphics bound : {self.corner_style} corners"
+                + (f" at {self.corner_radius_pct}%" if self.corner_radius_pct else "")
+                + f", stroke {self.stroke_pt or 'none'}pt"
+                + f", {'flat' if self.flat else 'shadowed'}")
         return "\n".join(lines)

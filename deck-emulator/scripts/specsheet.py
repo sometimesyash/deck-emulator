@@ -39,10 +39,23 @@ def draw(spec: dict, out: Path, title: str | None = None):
     order = [(r, b) for r, b in order if r not in ("chrome",)]
     motifs = (spec.get("motifs") or [])[:5]
 
+    vroles = [(r, p) for r, p in
+              ((spec.get("voice") or {}).get("by_role") or {}).items()
+              if r in ("title", "subhead", "body", "label", "caption")]
+    vroles.sort(key=lambda kv: -(budget.get(kv[0], {}).get("font_pt_median") or 0))
+    vrules = spec.get("voice_rules") or {}
+    gfx = spec.get("graphics") or {}
+    exemplars = (dict(vroles).get("title") or {}).get("exemplars", [])[:3]
+
     # Size the page to the content instead of clipping it.
     units = (13 + 13.5 + 5.5 + 2 * 6.2 + 12.5 + 8.5 + 19 + 12
              + len(order) * 9.5 + 8 + 8 + 12 + 13
              + (6 + len(motifs) * 8.4 if motifs else 0) + 22)
+    if vroles:
+        units += 12 + 6 + len(vroles) * 7.0 + 10 + (len(exemplars) * 4.6 + 6
+                                                    if exemplars else 0)
+    if gfx:
+        units += 12 + 6 + 5 * 6.4
     UNIT_IN = 0.117
     fig = plt.figure(figsize=(11.7, units * UNIT_IN))
     fig.patch.set_facecolor(paper)
@@ -156,6 +169,98 @@ def draw(spec: dict, out: Path, title: str | None = None):
          "When in doubt, use fewer words. Under budget reads as confident.",
          size=11.5, weight="bold")
     y -= 13
+
+    # ------------------------------------------------------------------ voice
+    if vroles:
+        ax.add_patch(Rectangle((M, y - 4.6), 100 - 2 * M, 8.0,
+                               facecolor=ink, lw=0))
+        text(M + 2.5, y - 0.6, "VOICE", size=11.5, weight="bold", color=paper)
+        text(100 - M - 2.5, y - 0.6, "measured, not prescribed", size=10,
+             color=muted, ha="right")
+        y -= 12
+
+        CAPS = {"upper": "ALL CAPS", "title": "Title Case",
+                "sentence": "Sentence case", "lower": "lowercase",
+                "none": "mixed"}
+        TERM = {"full_stop": "full stop", "question": "question mark",
+                "exclamation": "exclamation", "colon": "colon",
+                "ellipsis": "ellipsis", "none": "no full stop"}
+        text(M + 22, y, "capitalisation", size=9, color=muted)
+        text(M + 46, y, "ends with", size=9, color=muted)
+        text(M + 68, y, "shape", size=9, color=muted)
+        y -= 6
+        for role, p in vroles:
+            text(M, y, role, size=11.5, weight="bold")
+            text(M + 22, y, CAPS.get(p["capitalisation"]["dominant"], "?"),
+                 size=10.5)
+            text(M + 46, y, TERM.get(p["terminal_punctuation"]["dominant"], "?"),
+                 size=10.5)
+            frag = p["shape"]["fragment_rate"]
+            if (p["rhythm"]["words_per_block_median"] >= 12
+                    and p["shape"].get("substantive_sentences", 0) >= 3):
+                frag = p["shape"]["fragment_rate_substantive"]
+            text(M + 68, y, "noun phrases" if frag >= 0.5 else "full sentences",
+                 size=10.5)
+            y -= 7.0
+
+        if exemplars:
+            y -= 2
+            text(M, y, "the template's own titles", size=9, color=muted)
+            y -= 4.6
+            for ex in exemplars:
+                text(M + 2, y, f"\u201c{ex[:64]}\u201d", size=11,
+                     style="italic")
+                y -= 4.6
+
+        allowed = vrules.get("big_statement_allowed")
+        rate = vrules.get("template_big_statement_rate", 0)
+        ax.add_patch(Rectangle((M, y - 5.6), 100 - 2 * M, 8.4,
+                               facecolor=tint if allowed else ink, lw=0))
+        text(M + 2.5, y - 1.4,
+             (f"Stacked fragments used in {rate:.0%} of blocks \u00b7 permitted"
+              if allowed else
+              "\u201cTwo words. Three words.\u201d  \u00b7  BANNED, the "
+              "template never does this"),
+             size=11, weight="bold", color=ink if allowed else paper)
+        y -= 12
+
+    # --------------------------------------------------------------- graphics
+    if gfx:
+        ax.add_patch(Rectangle((M, y - 4.6), 100 - 2 * M, 8.0,
+                               facecolor=ink, lw=0))
+        text(M + 2.5, y - 0.6, "GRAPHICS", size=11.5, weight="bold",
+             color=paper)
+        text(100 - M - 2.5, y - 0.6, "the drawn language", size=10,
+             color=muted, ha="right")
+        y -= 12
+
+        c, st = gfx.get("corners", {}), gfx.get("stroke", {})
+        rl, im = gfx.get("rules", {}), gfx.get("images", {})
+        ef, fl = gfx.get("effects", {}), gfx.get("fills", {})
+        rows = [
+            ("corners", c.get("style", "?")
+             + (f" \u00b7 {c['radius_pct']}% radius" if c.get("radius_pct") else "")),
+            ("outlines", f"{st.get('used_rate', 0):.0%} of shapes"
+             + (f" \u00b7 {st['dominant_width_pt']}pt"
+                if st.get("dominant_width_pt") else "")),
+            ("rules", f"{rl.get('count', 0)}"
+             + (f" \u00b7 {rl.get('weight_pt')}pt {rl.get('orientation', '')}"
+                if rl.get("count") else " \u00b7 none, do not add any")),
+            ("images", f"{im.get('count', 0)}"
+             + (f" \u00b7 {im.get('dominant_aspect')} \u00b7 "
+                f"{', '.join(im.get('treatments', {})) or 'untreated'}"
+                if im.get("count") else "")),
+            ("depth", ("flat \u00b7 no shadows or gradients"
+                       if ef.get("shadow_rate", 0) < 0.05
+                       and not fl.get("gradient_used")
+                       else f"shadows on {ef.get('shadow_rate', 0):.0%}"
+                            + (" \u00b7 gradients"
+                               if fl.get("gradient_used") else ""))),
+        ]
+        for lab, val in rows:
+            text(M, y, lab, size=10.5, color=muted)
+            text(M + 22, y, val, size=11.5, weight="bold")
+            y -= 6.4
 
     # ---------------------------------------------------------------- motifs
     if motifs:
