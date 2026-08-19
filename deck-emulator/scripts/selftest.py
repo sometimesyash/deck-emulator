@@ -67,7 +67,11 @@ BAD_PLAN = [
 GOOD_PLAN = [
     {"n": 1, "purpose": "open", "layout": "title", "tone": "dark",
      "visual": "filled band",
-     "blocks": [{"role": "title", "text": "The Problem", "words": 2}]},
+     "blocks": [{"role": "title", "text": "The Problem", "words": 2},
+                {"role": "body",
+                 "text": "Councils hold more data about residents than any "
+                         "other public body. Most of it was collected for one "
+                         "purpose and is now used for another.", "words": 25}]},
     {"n": 2, "purpose": "finding", "layout": "two-column", "tone": "light",
      "visual": "bar chart",
      "blocks": [{"role": "title", "text": "What We Found", "words": 3},
@@ -75,6 +79,16 @@ GOOD_PLAN = [
                  "text": "Four of the fourteen officers had read the retention "
                          "policy. None could name the lawful basis for the "
                          "system they used every day.", "words": 25}]},
+]
+
+# A plan that busts no ceiling and says almost nothing. This passed every
+# check in the previous version and produced a deck of near-empty slides.
+SPARSE_PLAN = [
+    {"n": n, "purpose": "x", "layout": "title", "tone": "light",
+     "visual": "filled band",
+     "blocks": [{"role": "title", "text": "Tech Local", "words": 2},
+                {"role": "body", "text": "Grassroots support.", "words": 2}]}
+    for n in range(1, 5)
 ]
 
 PASS, FAIL = "  ok  ", "  FAIL"
@@ -189,21 +203,54 @@ def main():
     check(r.returncode == 0, "on-voice plan accepted",
           f"gate REJECTED a conforming plan:\n{r.stdout[:500]}")
 
+    sparse = work / "sparse.json"
+    sparse.write_text(json.dumps(SPARSE_PLAN), encoding="utf8")
+    r = run("check_plan.py", sparse, spec)
+    check(r.returncode != 0 and "TOO SPARSE" in r.stdout,
+          "near-empty plan rejected by the density floor",
+          "gate ACCEPTED a plan of near-empty slides. The floor is the fix "
+          "for a builder optimising toward silence.")
+
+    step(4.5, "richness measured")
+    rich = (S.get("graphics") or {}).get("richness") or {}
+    check(rich.get("per_slide", 0) > 0,
+          f"template richness {rich.get('per_slide')} elements/slide",
+          "no richness measured, so a bare emulation cannot be caught")
+    rl = S["graphics"]["rules"]
+    check(rl["count"] == 0 or rl.get("median_length_frac", 0) >= 0.4,
+          f"rule detection sane: {rl['count']} rules, "
+          f"{rl.get('accent_bars', 0)} accent bars",
+          f"short decorative bars counted as rules ({rl['count']} at "
+          f"{rl.get('median_length_frac')} span), which licenses accent "
+          f"lines under headings")
+
     step(5, "build")
     d = Deck(spec, template=tpl)
     print(f"       canvas {d.W}x{d.H}  margin {d.M}  head {d.head_face!r}")
     print(f"       corners {d.corner_style}  flat={d.flat}")
 
+    # The fixture carries a rule and a filled panel on every slide, so a
+    # conforming build has to as well. Writing this deliberately: the first
+    # version of this test built two nearly bare slides and the new richness
+    # check failed it, correctly.
     s = d.slide(dark=True)
     d.label(s, "smoke test", d.M, d.H * 0.3)
     d.title(s, "The Problem", y=d.H * 0.4, dark=True)
+    d.body(s, "Councils hold more data about residents than any other public "
+              "body. Most of it was collected for one purpose and is now used "
+              "for another.", d.M, d.H * 0.62, d.W * 0.62, dark=True)
+    d.shape(s, d.W * 0.7, d.H * 0.36, d.W * 0.22, d.H * 0.34, fill=d.tint)
+    d.rule(s, d.H * 0.28)
 
     s = d.slide()
     d.title(s, "What We Found")
-    d.body(s, "Four of the fourteen officers had read the policy.",
-           d.M, d.H * 0.55, d.W * 0.5)
+    d.body(s, "Four of the fourteen officers had read the retention policy. "
+              "None could name the lawful basis for the system they used "
+              "every day.", d.M, d.H * 0.42, d.W * 0.5)
     d.shape(s, d.M, d.H * 0.78, d.W * 0.3, 0.6, fill=d.tint)
-    d.stat(s, "29%", "had read it", d.W * 0.6, d.H * 0.55, w=d.W * 0.3)
+    d.shape(s, d.W * 0.58, d.H * 0.4, d.W * 0.34, d.H * 0.3, fill=d.tint)
+    d.stat(s, "29%", "had read it", d.W * 0.6, d.H * 0.45, w=d.W * 0.3)
+    d.rule(s, d.H * 0.28)
 
     print("       budget enforcement:", end=" ")
     try:
@@ -238,6 +285,33 @@ def main():
         print("       stderr: " + r.stderr.strip()[:400])
     check(r.returncode == 0, "audit passed",
           "audit reported blocking failures on a deliberately conforming deck")
+
+    step(7, "audit catches a bad deck")
+    # A deck that busts nothing and says nothing, with scaffolding left in.
+    # Every one of these passed the previous audit.
+    bad_pptx = work / "bad.pptx"
+    d2 = Deck(spec, template=tpl, enforce=False)
+    for i in range(4):
+        s2 = d2.slide()
+        d2.title(s2, "Tech Local")
+        d2.body(s2, "Grassroots support.", d2.M, d2.H * 0.5, d2.W * 0.4)
+    s2 = d2.slide()
+    d2.photo_slot(s2, d2.M, d2.H * 0.3, d2.W * 0.3, d2.H * 0.4)
+    d2.save(bad_pptx)
+
+    r = run("audit.py", bad_pptx, spec)
+    out_t = r.stdout
+    check(r.returncode != 0, "bare deck rejected",
+          "audit PASSED a deck of near-empty slides with a placeholder in it")
+    check("TOO SPARSE" in out_t, "density floor fired",
+          "density floor did not fire on a deck at a fraction of the budget")
+    check("PLACEHOLDER" in out_t, "placeholder detection fired",
+          "a PHOTO placeholder survived into a build unreported")
+
+    r = run("audit.py", bad_pptx, spec, "--lenient")
+    check(r.returncode == 0 and "lenient" in r.stdout,
+          "--lenient downgrades failures for work in progress",
+          "--lenient did not behave as an escape hatch")
 
     print()
     if args.keep:

@@ -49,10 +49,34 @@ tells you which you are copying.
 Hairlines: long, thin, drawn to divide rather than to contain. Counted
 separately from filled bands, with weight, orientation and typical span.
 
+The threshold is deliberately strict: a rule must be under 0.06in thick and
+span at least 45 percent of the slide. An earlier, looser test accepted
+anything spanning 15 percent, which swept up decorative accent bars. On a real
+template that reported "38 rules at 3.6pt" from bars 1.7in long, and the
+builder then hung one under every heading. Mis-detecting a rule actively
+causes the defect the skill exists to prevent, so short bars are now counted
+as `accent_bars` instead, and bars repeating in the same position across
+slides are counted as `border_art`.
+
 This matters in both directions. A template that rules every slide needs those
 rules reproduced. A template with none must not acquire them, because a thin
 accent line under every heading is the clearest single tell of a machine-made
-slide.
+slide. `audit.py` treats that as blocking.
+
+### Visual richness
+
+The measure that was missing, and the reason a bare deck used to pass.
+
+```json
+"richness": {"visual_elements": 248, "per_slide": 12.4,
+             "images_per_slide": 5.5, "bands_per_slide": 3.7,
+             "decorative_per_slide": 2.85}
+```
+
+Counts imagery, charts, tables, filled bands, decorative art, connectors and
+rules. A template at twelve elements per slide is telling you its slides are
+built rather than typeset. Emulating it at three is a different, worse deck,
+and `audit.py` now fails it rather than mentioning it.
 
 ### Image treatment
 
@@ -154,16 +178,23 @@ border and scrim if the template uses them.
 
 - corner style inverted against the template
 - shadows on a flat design
-- hairline rules added where the template has none
+- dividing rules added where the template has none
+- **visual richness below 45 percent of the template's**
+- **imagery below 35 percent of the template's, or absent entirely**
+- **decorative border art the template repeats on every slide, reproduced
+  nowhere**
+- **placeholder text such as `PHOTO` or `Lorem` surviving into the build**
 
 Warnings:
 
 - corner radius off by more than 4 points
 - outline rate or stroke weight diverging
 - gradients where the template has none
-- image aspect not matching, or images absent where the template carries them
+- image aspect not matching
 - text over imagery with no scrim where the template uses one
-- the deck materially barer than the template overall
+- filled bands barely used where the template treats them as signature
 
-That last one catches the commonest quiet failure: an emulation that slowly
-becomes a text document with the right fonts.
+The blocking set exists because these were once all warnings, and a deck came
+back "AUDIT PASSED with 8 warnings" carrying a `PHOTO` placeholder, one image
+across sixteen slides, and half the template's density. A cosmetic aspect-ratio
+mismatch and "this deck is visually empty" cannot be the same class of finding.

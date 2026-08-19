@@ -62,14 +62,19 @@ WORD BUDGET, per text block. These are walls, not guidance:
 [PASTE THE ENTIRE CONTENTS OF voicebrief.md HERE]
 
 THE RULE THAT OVERRIDES EVERYTHING ELSE
-A template is a set of decisions about how much you are allowed to say. The
-designer who drew a two-word title slot balanced the whitespace, the leading
-and the image against two words. Nine words there breaks the design even
-though every colour is still correct.
+A template is a set of decisions about how much you are allowed to say, and
+how much you have to. The designer who drew a two-word title slot balanced the
+whitespace, the leading and the image against two words. Nine words there
+breaks the design even though every colour is still correct.
 
-So: when in doubt, fewer words. Under budget reads as confident. Over budget
-reads as cramped. If a slide will not fit inside the budget, that slide is
-doing two jobs. Split it.
+But the floor matters as much as the ceiling. A deck that comes in at a third
+of the template's density is not restrained, it is unfinished, and it will
+read as thin next to the design it copies. The template runs at [N] words per
+slide: aim for that, not for silence.
+
+If a slide will not fit inside the budget, that slide is doing two jobs, so
+split it. If a slide cannot fill its space with something worth saying, it is
+not carrying an idea, so merge it into one that is.
 
 THE GRAPHICAL LANGUAGE
 [paste the GRAPHICS summary printed by extract_design.py, plus the derived
@@ -78,6 +83,17 @@ motifs from designspec.json]
 You are not drawing anything, but the visual you name for each slide has to be
 one this design system can actually produce. Do not ask for a rounded card on
 a hard-cornered template, or a drop-shadowed panel on a flat one.
+
+VISUAL RICHNESS
+The template carries [RICHNESS] visual elements per slide, of which
+[IMAGES] are images. That number is a requirement, not a description. A rich
+template emulated with sparse slides becomes a text document wearing its
+colours, and the audit blocks it.
+
+So every single slide needs a named, specific visual: a photograph, a chart of
+named data, a diagram of a named process, a filled band, a large number with
+a caption. "Some kind of graphic" is not a visual. If you cannot say what
+carries a slide, the slide is a bullet list and should be cut or merged.
 
 WHAT TO RETURN
 
@@ -120,14 +136,19 @@ preference to anything you believe about presentation writing.
 
 BEFORE YOU RETURN
 
-1. Count the words in every block. Cut anything over ceiling.
+1. Count the words in every block. Cut anything over ceiling. Then check the
+   other direction: is the deck averaging near the template's [N] words per
+   slide, or a fraction of it? A thin deck fails the same gate a wordy one
+   does.
 2. Check every block against the FORM table, character by character.
    Capitalisation and the final character are the two things a reader
    registers without knowing they registered them.
-3. Read each sentence and ask whether it could appear unchanged in a deck
+3. Check every slide names a specific visual. Not "a graphic": what it shows.
+4. Read each sentence and ask whether it could appear unchanged in a deck
    about something else. If yes, replace it with the specific fact it was
    standing in for.
-4. Then cut ten percent more. You will not regret it.
+5. Cut the filler. Do not cut the substance: those are different edits, and
+   confusing them is how a deck ends up saying nothing carefully.
 ```
 
 Gate the result before building:

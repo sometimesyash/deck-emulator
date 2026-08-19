@@ -1,20 +1,28 @@
 """Audit a built deck against the design spec it was meant to emulate.
 
 This is the deterministic half of QA. It catches what a human eye is bad at:
-word creep, margin drift, lost fonts, off-palette colour. The QA agent catches
-what a script is bad at: overlap, collision, things that simply look wrong.
+word creep, margin drift, lost fonts, off-palette colour, voice drift, and a
+deck quietly becoming barer than the design it copied.
 
 Run this BEFORE the QA agent. Cheap failures first.
 
 Usage:
-    python audit.py built.pptx designspec.json [--strict]
+    python audit.py built.pptx designspec.json [--strict] [--lenient]
 
 Exit code 1 if any FAIL. Exit 0 with warnings otherwise.
+
+On severity. An earlier version graded everything as a warning, and a deck
+came back "AUDIT PASSED with 8 warnings" while carrying a PHOTO placeholder,
+one image across sixteen slides, and half the template's word density. A
+cosmetic word overrun and "your deck is visually empty" cannot be the same
+class of problem. So the checks that decide whether the deck is usable at all
+now fail, and only genuinely cosmetic drift warns.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import statistics
 import sys
@@ -28,7 +36,17 @@ from extract_design import extract  # reuse the same measurement code
 from voice import compare as voice_compare
 
 TOL_DENSITY = 1.35     # allow 35% more words per slide than the template
+FLOOR_DENSITY = 0.55   # ...and no less than 55% of it. See below.
 TOL_MARGIN = 0.9       # content may not sit closer than 90% of template margin
+FLOOR_RICHNESS = 0.45  # visual elements per slide, against the template
+FLOOR_IMAGES = 0.35    # images per slide, against the template
+
+# Text that is scaffolding, not content. Any of these in a finished deck is a
+# blocking defect: a real one shipped to a real reviewer in a real build.
+PLACEHOLDER_RE = re.compile(
+    r"^(?:photo|image|picture|img|logo|chart|graph|diagram|icon|placeholder"
+    r"|lorem\b.*|tbd|tba|todo|xxx+|x{4,}|sample text|your text here"
+    r"|click to add.*|insert .*here|\[.*\]|<.*>)$", re.I)
 
 
 def audit(built: Path, spec: dict, strict=False, uservoice: dict | None = None):
@@ -75,22 +93,50 @@ def audit(built: Path, spec: dict, strict=False, uservoice: dict | None = None):
             f"does not match template "
             f"{spec['canvas']['width_in']}x{spec['canvas']['height_in']}")
 
-    # ---- 4. WORD DENSITY. The headline check.
+    # ---- 4. WORD DENSITY. A wall above and a floor below.
+    #
+    # The skill used to enforce only the ceiling, and its doctrine said "when
+    # in doubt, use fewer words". With nothing pushing back, a builder
+    # optimising against the only measured quantity lands on near-empty
+    # slides, which pass every check and look nothing like the template.
+    # Emptiness is a failure mode, not a safe default.
     t_med = spec["density"]["words_per_slide_median"]
     g_med = got["density"]["words_per_slide_median"]
     g_max = got["density"]["words_per_slide_max"]
     limit = t_med * TOL_DENSITY
+    floor = t_med * FLOOR_DENSITY
     if g_med > limit:
         fails.append(
             f"TOO WORDY. {g_med} words per slide median against the "
             f"template's {t_med}. Ceiling is {limit:.0f}. "
             f"Cut roughly {int(g_med - t_med)} words per slide. "
             f"Prefer deleting whole sentences over trimming adjectives.")
+    elif g_med < floor:
+        fails.append(
+            f"TOO SPARSE. {g_med} words per slide median against the "
+            f"template's {t_med}, which is under the {floor:.0f} floor. "
+            f"Being under budget is not automatically safe: this deck says "
+            f"far less per slide than the design it copies, so it reads as "
+            f"thin rather than confident. Add about "
+            f"{int(t_med - g_med)} words per slide of real content, or merge "
+            f"slides so each one carries a full idea.")
     elif g_med > t_med:
         warns.append(f"density {g_med} words/slide vs template {t_med} "
                      f"(inside tolerance, but the template is tighter)")
     else:
         info.append(f"density {g_med} words/slide vs template {t_med}")
+
+    # Individual slides that are nearly empty, even when the median is fine.
+    thin = [(s["index"], sum(e["words"] for e in s["text"]
+                             if e["role"] not in ("chrome", "nav")))
+            for s in got["slides"]]
+    barren = [(i, w) for i, w in thin if w <= max(4, t_med * 0.15)]
+    if barren:
+        msg = (f"{len(barren)} slide(s) carry almost no content: "
+               + ", ".join(f"s{i} ({w} words)" for i, w in barren[:6])
+               + ". A slide with four words and a rule is not restraint, it "
+                 "is an empty slide. Give it a real idea or cut it.")
+        (fails if len(barren) >= 2 else warns).append(msg)
 
     over = [(s["index"], sum(e["words"] for e in s["text"]
                              if e["role"] != "chrome"))
@@ -197,11 +243,12 @@ def audit(built: Path, spec: dict, strict=False, uservoice: dict | None = None):
             warns.append("graphics: gradient fills used, template has none")
 
         t_r, g_r = t_g["rules"], g_g["rules"]
-        if t_r["count"] == 0 and g_r["per_slide"] >= 0.8:
+        if t_r["count"] == 0 and g_r["per_slide"] >= 0.6:
             fails.append(
-                f"graphics: {g_r['count']} hairline rules added where the "
-                f"template has none. A thin rule under every heading is the "
-                f"clearest signal a machine made the slide.")
+                f"graphics: {g_r['count']} dividing rules added where the "
+                f"template has none. A thin accent line under a heading is "
+                f"the clearest signal a machine made the slide. Remove them "
+                f"and separate with whitespace or a filled band.")
         elif t_r["count"] and t_r["weight_pt"] and g_r["weight_pt"] and \
                 abs(t_r["weight_pt"] - g_r["weight_pt"]) > 0.5:
             warns.append(f"graphics: rules at {g_r['weight_pt']}pt against "
@@ -222,18 +269,70 @@ def audit(built: Path, spec: dict, strict=False, uservoice: dict | None = None):
                          "template protects its type with one")
 
         # A deck of pure text against a template that carries visuals is the
-        # commonest way an emulation quietly becomes a document.
-        t_vis = (t_i["per_slide"] + t_g["charts"]["count"]
-                 + t_g["tables"]["count"] + t_g["rules"]["per_slide"])
-        g_vis = (g_i["per_slide"] + g_g["charts"]["count"]
-                 + g_g["tables"]["count"] + g_g["rules"]["per_slide"])
-        if t_vis >= 0.8 and g_vis < t_vis * 0.35:
-            warns.append(
-                "graphics: the deck is far barer than the template. Every "
-                "slide should earn a visual: a diagram, a chart, a filled "
-                "band or a large number.")
+        # commonest way an emulation quietly becomes a document. This used to
+        # be a warning. It was the single most accurate description of a bad
+        # build the audit produced, and it passed the deck anyway.
+        t_rich = (t_g.get("richness") or {})
+        g_rich = (g_g.get("richness") or {})
+        t_ps, g_ps = t_rich.get("per_slide", 0), g_rich.get("per_slide", 0)
+        if t_ps >= 1.5 and g_ps < t_ps * FLOOR_RICHNESS:
+            fails.append(
+                f"VISUALLY BARE. {g_ps} visual elements per slide against the "
+                f"template's {t_ps}. The template is a rich design and this "
+                f"is a text document wearing its colours. Every slide needs "
+                f"something that carries it: an image, a chart, a filled "
+                f"band, a diagram or a large number.")
+        t_ip, g_ip = t_rich.get("images_per_slide", 0), g_rich.get("images_per_slide", 0)
+        if t_ip >= 1.0 and g_ip < t_ip * FLOOR_IMAGES:
+            fails.append(
+                f"IMAGERY MISSING. {g_ip} images per slide against the "
+                f"template's {t_ip}. Imagery is central to this design, not "
+                f"decoration on top of it. Source or generate real visuals.")
+        elif t_ip >= 0.5 and g_ip == 0:
+            fails.append(
+                f"NO IMAGERY AT ALL. The template carries {t_ip} images per "
+                f"slide and the deck has none.")
+
+        # Motifs the spec named as part of the language. If the extractor
+        # said "reproduce the scrim or the text will not hold" and the output
+        # has no scrim, that is a conformance failure, not a silent pass.
+        named = {m["name"] for m in (spec.get("motifs") or [])}
+        if "gradients" in named and not g_g["fills"]["gradient_used"]:
+            warns.append("motif: template uses gradient fills, deck has none")
+        if "text_on_image" in named and t_i.get("scrim_used") \
+                and not g_i.get("scrim_used") and g_i["count"]:
+            warns.append("motif: template sets text on a scrim over imagery, "
+                         "deck does not")
+        if "filled_bands" in named and g_rich.get("bands_per_slide", 0) < 0.3:
+            warns.append("motif: filled bands are a signature element of this "
+                         "template and the deck barely uses them")
+        if "border_art" in named and g_g["rules"].get("border_art", 0) == 0:
+            fails.append(
+                "motif: the template repeats decorative border art on every "
+                "slide. It is a large part of what makes the design "
+                "recognisable, and the deck reproduces none of it.")
+        if "full_bleed_image" in named and \
+                not g_i["placement"].get("full_bleed") and g_i["count"]:
+            warns.append("motif: template uses full-bleed imagery, deck does not")
     elif t_g:
         info.append("graphics: nothing comparable found in the output")
+
+    # ---- 10. PLACEHOLDER TEXT. Always blocking.
+    #
+    # A real build shipped a grey PHOTO box in the finished deck. Scaffolding
+    # that reaches a reviewer costs more credibility than any layout defect.
+    left = []
+    for s in got["slides"]:
+        for e in s["text"]:
+            t = e["text"].strip()
+            if t and PLACEHOLDER_RE.match(t):
+                left.append((s["index"], t[:30]))
+    if left:
+        fails.append(
+            f"PLACEHOLDER TEXT still in the deck: "
+            + ", ".join(f"s{i} {t!r}" for i, t in left[:8])
+            + ". Replace with real content, or remove the element. "
+              "d.photo_slot() is for drafts and must not survive to a build.")
 
     return fails, warns, info
 
@@ -244,6 +343,10 @@ def main():
     ap.add_argument("spec")
     ap.add_argument("--strict", action="store_true",
                     help="treat per-role ceiling breaches as failures")
+    ap.add_argument("--lenient", action="store_true",
+                    help="downgrade every failure to a warning and always "
+                         "exit 0. For inspecting a work in progress, never "
+                         "for signing one off.")
     ap.add_argument("--uservoice", default=None,
                     help="uservoice.json from voiceprint.py, so register is "
                          "checked against the writer rather than the template")
@@ -255,6 +358,9 @@ def main():
     fails, warns, info = audit(Path(args.deck), spec, strict=args.strict,
                                uservoice=uv)
 
+    if args.lenient:
+        warns, fails = warns + fails, []
+
     for t in info:
         print(f"  ok   {t}")
     for t in warns:
@@ -265,8 +371,15 @@ def main():
     print()
     if fails:
         print(f"AUDIT FAILED: {len(fails)} blocking, {len(warns)} warnings")
+        print("Blocking failures are defects a reviewer would see. Fix them "
+              "before rendering for QA.")
         sys.exit(1)
+    if args.lenient:
+        print(f"AUDIT (lenient): {len(warns)} issue(s), none enforced")
+        return
     print(f"AUDIT PASSED with {len(warns)} warnings")
+    if warns:
+        print("Warnings are cosmetic drift. Worth a look, not blocking.")
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ from voice import (CAPS_INSTRUCTION, TERM_INSTRUCTION, caps_style,
                    is_big_statement, is_fragment, sentences, terminal_punct)
 
 TOL_DENSITY = 1.35
+FLOOR_DENSITY = 0.55
 
 
 def words(text: str) -> int:
@@ -146,20 +147,51 @@ def main():
         med = int(statistics.median(per_slide))
         t_med = spec["density"]["words_per_slide_median"]
         limit = t_med * TOL_DENSITY
+        floor = t_med * FLOOR_DENSITY
         if med > limit:
             fails.append(
                 f"DECK TOO WORDY: {med} words/slide median against the "
                 f"template's {t_med} (ceiling {limit:.0f}). "
                 f"Cut about {med - t_med} words per slide.")
+        elif med < floor:
+            fails.append(
+                f"DECK TOO SPARSE: {med} words/slide median against the "
+                f"template's {t_med} (floor {floor:.0f}). Under budget is "
+                f"not automatically safe. This plan says far less per slide "
+                f"than the design it copies, which reads as thin rather than "
+                f"confident. Add about {t_med - med} words per slide of real "
+                f"content, or merge slides so each carries a full idea.")
         elif med > t_med:
             warns.append(f"density {med} words/slide vs template {t_med}, "
                          f"inside tolerance but the template is tighter")
+
+        barren = [(plan[i].get("n", i + 1), w) for i, w in enumerate(per_slide)
+                  if w <= max(4, t_med * 0.15)]
+        if barren:
+            msg = ("near-empty slides: "
+                   + ", ".join(f"s{n} ({w} words)" for n, w in barren[:6])
+                   + ". A slide with four words on it is an empty slide, not "
+                     "a restrained one. Give it a real idea or cut it.")
+            (fails if len(barren) >= 2 else warns).append(msg)
+
         hottest = max(range(len(per_slide)), key=lambda i: per_slide[i])
         if per_slide[hottest] > spec["density"]["words_per_slide_max"]:
             warns.append(
                 f"slide {plan[hottest].get('n', hottest + 1)} carries "
                 f"{per_slide[hottest]} words, more than any template slide "
                 f"({spec['density']['words_per_slide_max']})")
+
+    # A rich template needs a plan that names a real visual on every slide.
+    rich = ((spec.get("graphics") or {}).get("richness") or {})
+    if rich.get("per_slide", 0) >= 1.5:
+        weak = [s.get("n", "?") for s in plan
+                if not str(s.get("visual", "")).strip()]
+        if weak:
+            fails.append(
+                f"{len(weak)} slide(s) name no visual ({', '.join(str(w) for w in weak[:8])}), "
+                f"against a template carrying {rich['per_slide']} visual "
+                f"elements per slide. Name what carries each slide, or merge "
+                f"it into one that has something.")
 
     for w in warns:
         print(f"  WARN {w}")

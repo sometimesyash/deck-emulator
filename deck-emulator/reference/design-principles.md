@@ -4,7 +4,7 @@ The long form of the rules in SKILL.md. Read before building.
 
 ---
 
-## 1. The word budget is the design
+## 1. The word budget is the design, in both directions
 
 Colour and typeface are the easy half. They are also the half that everyone
 copies correctly, which is why correctly-coloured emulations still feel wrong.
@@ -15,15 +15,51 @@ balances against it. Nine words in that slot does not just overflow, it
 redistributes the weight of the whole composition.
 
 The extractor gives you `target_words` and `ceiling_words` per role. Target is
-where the template actually sits. Ceiling is 20 percent above that and is the
-absolute limit.
+where the template actually sits. Ceiling is 20 percent above that.
 
-**Under budget always reads better than over.** A slide at half its word
-allowance looks deliberate and confident. A slide five words over looks
-cramped, and the viewer feels it before they can name it.
+**A slide five words over looks cramped.** The viewer feels it before they can
+name it.
 
-If content will not fit, do not shrink the type. The slide is doing two jobs.
-Split it.
+**A slide at a third of its allowance looks unfinished.** This half of the
+principle used to be missing, and the omission was expensive.
+
+Earlier versions of this document said "under budget always reads better than
+over" and "when in doubt, use fewer words". Taken literally by a builder
+optimising against the only measured quantity, that produces slides carrying
+four words and a rule. Measured on a real build against a rich template: 24
+words per slide against the template's 54, one image across sixteen slides,
+and every automated check passed.
+
+So there is now a floor at 55 percent of the template's density, enforced in
+`check_plan.py` before building and `audit.py` after. Restraint means *saying
+one thing properly*. It does not mean saying less than the design has room
+for.
+
+If content will not fit, do not shrink the type: the slide is doing two jobs,
+so split it. If a slide cannot fill its space, it is not carrying an idea, so
+merge it into one that is.
+
+---
+
+## 2. Match the template's visual richness
+
+A template is a budget for imagery, bands, charts and diagram parts just as
+much as it is a budget for words.
+
+The extractor reports `graphics.richness`: visual elements per slide, images
+per slide, filled bands per slide. A template running twelve elements per
+slide is telling you that its slides are *built*, not typeset. Emulating it
+with three is not a restrained version of that design, it is a different and
+worse deck.
+
+This is the failure the word budget alone could not catch, because a bare deck
+is fully compliant with a ceiling. `audit.py` now fails a deck whose richness
+falls below 45 percent of the template's, and fails separately when a
+template that leans on imagery is emulated with almost none.
+
+The corollary for planning: if the template is rich, every slide in the plan
+must name a real visual. `check_plan.py` blocks a plan with unnamed visuals
+against a rich template.
 
 ---
 
@@ -114,15 +150,26 @@ template it copied.
 
 ---
 
-## 6. Whitespace is content
+## 6. Whitespace is content, emptiness is not
 
 The commonest instinct when a slide looks empty is to add. Resist it.
 
 The template's emptiness was drawn. If you fill it, you have not emulated the
 design, you have overwritten it with your own denser one.
 
-Only treat space as a defect when an element is stranded in it, or when one
-region is cramped while another is bare in a way that reads as accident.
+**But there is a difference between composed space and an unfinished slide**,
+and conflating the two is how a deck ends up with sixteen slides carrying four
+words each.
+
+Composed whitespace has something to be composed around: a large number, a
+photograph, a filled band, one sentence that earns the room. A slide with a
+title, a subtitle and nothing else is not using whitespace, it is missing
+content. `audit.py` flags slides under 15 percent of the template's
+words-per-slide for exactly this reason.
+
+Treat space as a defect when an element is stranded in it, when one region is
+cramped while another is bare, or when nothing on the slide is large or
+interesting enough to justify the room around it.
 
 ---
 

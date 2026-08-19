@@ -30,7 +30,7 @@ system.
 
 ## Three things a template decides for you
 
-**1. How much you are allowed to say.**
+**1. How much you are allowed to say, and how much you have to.**
 
 Anyone can copy a font and a hex code. The reason emulated decks feel wrong is
 often volume. A designer who drew a title slot for two words drew everything
@@ -41,9 +41,16 @@ is right.
 So the extractor measures the **word budget** of every region, and the builder
 treats it as a wall.
 
-> **When in doubt, use fewer words.**
-> Under the budget always reads as confident. Over it always reads as cramped.
-> If a slide will not fit, the slide is trying to do two jobs. Split it.
+> **But emptiness is a failure mode too.**
+> An earlier version enforced only the ceiling and told the writer "when in
+> doubt, use fewer words". With nothing pushing back, a builder optimising
+> against the only measured quantity lands on near-empty slides that pass
+> every check and look nothing like the template. Measured on a real build:
+> 24 words per slide against the template's 54, one image across sixteen
+> slides, and the audit passed it.
+>
+> There is now a **floor as well as a ceiling**. Under 55% of the template's
+> density fails. Being under budget is not automatically safe.
 
 **2. How the words are shaped.**
 
@@ -61,12 +68,16 @@ governs register, and form wins where they conflict.
 > skill actively instructed agents to produce it. It is now detected in the
 > template and banned in the output unless the template genuinely does it.
 
-**3. What gets drawn.**
+**3. What gets drawn, and how much of it.**
 
 Square corners or soft, outlines or none, cropped photographs or full bleed,
 flat or shadowed, rules or whitespace. The **graphical language** is extracted
 and the drawing primitives bind to it, so a builder cannot silently invent a
 corner radius the template never used.
+
+**Visual richness is measured too.** If the template carries twelve visual
+elements per slide and the output carries three, the emulation has become a
+text document wearing the template's colours. That now fails.
 
 ---
 
@@ -247,8 +258,27 @@ python scripts/audit.py out.pptx designspec.json --uservoice uservoice.json
 ```
 
 Checks embedded fonts survived, typefaces are used, canvas matches, word
-density, per-role ceilings, margin bleed, palette drift, **voice drift** and
-**graphics drift**. Exits non-zero on anything blocking.
+density **against a ceiling and a floor**, per-role ceilings, near-empty
+slides, margin bleed, palette drift, **voice drift**, **graphics drift**,
+**visual coverage**, **motif conformance** and **leftover placeholder text**.
+Exits non-zero on anything blocking.
+
+Blocking failures are defects a reviewer would see:
+
+| Blocking | Why |
+|---|---|
+| `TOO WORDY` / `TOO SPARSE` | density outside the template's range in either direction |
+| `VISUALLY BARE` | far fewer visual elements per slide than the template |
+| `IMAGERY MISSING` | template leans on imagery, the deck does not |
+| `PLACEHOLDER TEXT` | `PHOTO`, `Lorem`, `TBD` reaching a build |
+| rules where the template has none | the accent-line tell |
+| shadows on a flat design | depth breaks a flat system |
+| stacked-fragment declaratives | the machine-prose tell |
+
+Warnings are cosmetic drift, worth a look but not blocking.
+
+`--lenient` downgrades everything to a warning for inspecting work in
+progress. Never use it to sign a deck off.
 
 **Then the agent.** It catches what scripts miss.
 
@@ -277,24 +307,29 @@ after the last change, not the pass that prompted it.
 
 Long form in `reference/design-principles.md`.
 
-1. **Word budget is a wall.** Under, never over.
-2. **Voice is measured, never prescribed.** The template owns form, the writer
+1. **Word budget is a wall with a floor.** Not over, but not far under either.
+   Emptiness is a failure mode, not a safe default.
+2. **Match the template's visual richness.** A rich design emulated sparsely
+   is a text document wearing its colours.
+3. **Voice is measured, never prescribed.** The template owns form, the writer
    owns register, form wins on conflict. Never write the stacked-fragment
    declarative unless the template does.
-3. **Graphics are part of the system.** Corners, strokes, rules, image
+4. **Graphics are part of the system.** Corners, strokes, rules, image
    treatment and depth are decisions, not defaults.
-4. **One idea per slide.** If the title needs "and", it is two slides.
-5. **Every slide earns its visual.** Never title-plus-bullets.
-6. **Whitespace is content.** The template's emptiness was drawn deliberately.
-7. **Repeat the motif.** Half-committing looks like an accident.
-8. **One dominant colour.** One support, one sharp accent used sparingly.
-9. **Left-align prose.** Centre titles and short labels only.
-10. **Size contrast must be obvious.** A title should be clearly three times
+5. **One idea per slide.** If the title needs "and", it is two slides.
+6. **Every slide earns its visual.** Never title-plus-bullets.
+7. **Whitespace is content**, but four words and a rule is not whitespace, it
+   is an empty slide.
+8. **Repeat the motif.** Half-committing looks like an accident.
+9. **One dominant colour.** One support, one sharp accent used sparingly.
+10. **Left-align prose.** Centre titles and short labels only.
+11. **Size contrast must be obvious.** A title should be clearly three times
     the body.
-11. **No accent rules under headings** unless the template has them. The
+12. **No accent rules under headings** unless the template has them. The
     clearest tell of a machine-made slide.
-12. **Vary the rhythm.** Uniformity, not ugliness, is what gives a generated
+13. **Vary the rhythm.** Uniformity, not ugliness, is what gives a generated
     deck away.
+14. **No placeholder text in a build.** `PHOTO` boxes are for drafts.
 
 ---
 
@@ -383,12 +418,17 @@ anything in `scripts/`. Do not run it as part of a deck build.
 |---|---|---|
 | Fonts right locally, wrong elsewhere | Built from blank `Presentation()` | Pass `template=` to `Deck` |
 | Deck feels cramped though colours match | Word budget ignored | Re-run the architect with the budget as a hard limit |
+| **Deck feels thin and unfinished** | **Only the ceiling enforced, so the builder optimised toward emptiness** | **The density floor and richness checks now block this. Add real content, or merge slides** |
+| **Sixteen slides each carrying four words** | **"Under budget is always safe" taken literally** | **It is not. Every slide needs a full idea** |
+| **A `PHOTO` box in the finished deck** | **`photo_slot()` left in from drafting** | **Blocking now. Replace with a real image via `d.image()`** |
+| **Accent rule under every heading** | **Decorative bars mis-detected as rules** | **Fixed in detection; audit blocks rules the template lacks** |
 | Prose reads as AI-written | Voice not measured, or brief paraphrased | Run `voicebrief.py` and paste it verbatim |
 | Punchy two-fragment headings everywhere | The old prescribed exemplar | `check_plan.py` blocks these now; regenerate the plan |
 | Rounded cards on a hard-edged template | Drew with `rect()` instead of `shape()` | Use the graphics primitives |
 | Charts look like they came from elsewhere | matplotlib defaults | `plt.rcParams.update(d.chart_style())` |
-| Deck slowly becomes a text document | No visual per slide | `audit.py` warns; add a visual or cut the slide |
+| Deck slowly becomes a text document | No visual per slide | Blocking now via visual coverage |
 | `PackageNotFoundError` | Deck open in PowerPoint | Work on a copy; `render.py` and `audit.py` already do |
 | Every slide looks the same | Layout not varied | Alternate dark and light, two-column, full-bleed, stat, quote |
 | QA finds nothing, deck still looks off | Builder ran its own QA | QA must be a separate agent with fresh eyes |
+| Audit passes but the deck is bad | Everything graded as a warning | Severity model reworked; real defects block |
 | Text sits in the margin | Hardcoded coordinates | Use `d.M`, never a literal |

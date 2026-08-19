@@ -299,15 +299,54 @@ def summarise(raw: dict, slide_w: float, slide_h: float, n_slides: int) -> dict:
     line_colours = Counter(s["line"]["colour"] for s in stroked
                            if s["line"] and s["line"]["colour"])
 
-    # A rule is a hairline: something long and thin, drawn to divide rather
-    # than to contain. Distinguished from a band, which is a filled area.
-    rules = [s for s in drawn
-             if (s["height"] <= 0.08 and s["width"] >= slide_w * 0.15)
-             or (s["width"] <= 0.08 and s["height"] >= slide_h * 0.15)
-             or s["geometry"]["prst"] in ("line", "straightConnector1")]
+    # A rule divides. It has to be genuinely thin AND genuinely long: a
+    # hairline drawn across a slide to separate one region from another.
+    #
+    # The earlier threshold accepted anything spanning 15% of the slide, which
+    # swept up decorative accent bars. On a real template that produced
+    # "38 rules at 3.6pt" from bars 1.7in long and 0.05in thick, and the
+    # builder then hung one under every heading. A thin accent rule under a
+    # heading is the loudest machine-made tell there is, so mis-detecting one
+    # actively causes the defect the skill is meant to prevent.
+    def _is_rule(s):
+        thin_h = s["height"] <= 0.06
+        thin_w = s["width"] <= 0.06
+        if s["geometry"]["prst"] in ("line", "straightConnector1"):
+            return True
+        if thin_h and s["width"] >= slide_w * 0.45:
+            return True
+        if thin_w and s["height"] >= slide_h * 0.45:
+            return True
+        return False
+
+    def _is_accent_bar(s):
+        """Short thin bar: decoration, not division.
+
+        Worth counting separately so a template that uses them keeps them,
+        without licensing d.rule() to draw dividers that were never there.
+        """
+        if _is_rule(s):
+            return False
+        thin_h = s["height"] <= 0.12 and s["width"] >= s["height"] * 3
+        thin_w = s["width"] <= 0.12 and s["height"] >= s["width"] * 3
+        return bool(thin_h or thin_w)
+
+    rules = [s for s in drawn if _is_rule(s)]
+    accent_bars = [s for s in drawn if _is_accent_bar(s)]
+
+    # Border art repeats in the same place on every slide. It is furniture,
+    # not a dividing rule, so it must not set the rule weight either.
+    bar_positions = Counter((round(s["left"], 1), round(s["top"], 1),
+                             round(s["width"], 1)) for s in accent_bars)
+    repeated = {k for k, n in bar_positions.items() if n >= max(2, n_slides * 0.4)}
+    border_art = [s for s in accent_bars
+                  if (round(s["left"], 1), round(s["top"], 1),
+                      round(s["width"], 1)) in repeated]
+
     rule_weights = [r["line"]["width_pt"] for r in rules
                     if r["line"] and r["line"]["width_pt"]]
-    rule_heights = [r["height"] for r in rules if r["height"] <= 0.08]
+    rule_heights = [min(r["height"], r["width"]) for r in rules
+                    if min(r["height"], r["width"]) <= 0.06]
 
     fills = Counter(s["fill"]["type"] for s in drawn if s["fill"]["type"])
     opacities = [s["fill"]["opacity"] for s in drawn
@@ -367,6 +406,21 @@ def summarise(raw: dict, slide_w: float, slide_h: float, n_slides: int) -> dict:
     if dom_weight is None and rule_heights:
         dom_weight = round(statistics.median(rule_heights) * 72, 2)
 
+    # --- VISUAL RICHNESS. The measure that was missing.
+    #
+    # The word budget gave the builder a wall (too many words) and no floor.
+    # Optimising against it alone produces slides that are technically
+    # compliant and visually empty. So count what actually carries a slide:
+    # imagery, charts, tables, filled bands, decorative art, diagram parts.
+    bands = [s for s in drawn
+             if s["fill"]["type"] in ("solid", "gradient")
+             and not s["has_text"]
+             and s["width"] * s["height"] >= (slide_w * slide_h) * 0.02
+             and not _is_rule(s) and not _is_accent_bar(s)]
+    elements = (len(images) + len(frames) + len(bands) + len(accent_bars)
+                + len(connectors) + len(rules))
+    slides_with_image = len({round(i["top"], 1) for i in images}) if images else 0
+
     return {
         "shape_vocabulary": dict(vocab.most_common(12)),
         "corners": {
@@ -374,6 +428,14 @@ def summarise(raw: dict, slide_w: float, slide_h: float, n_slides: int) -> dict:
             "radius_pct": round(statistics.median(radii), 2) if radii else 0.0,
             "rounded_shapes": n_round,
             "square_shapes": n_square,
+        },
+        "richness": {
+            "visual_elements": elements,
+            "per_slide": round(elements / n_slides, 2) if n_slides else 0.0,
+            "images_per_slide": round(len(images) / n_slides, 2) if n_slides else 0.0,
+            "bands_per_slide": round(len(bands) / n_slides, 2) if n_slides else 0.0,
+            "decorative_per_slide": round(len(accent_bars) / n_slides, 2) if n_slides else 0.0,
+            "border_art": len(border_art),
         },
         "stroke": {
             "used_rate": round(len(stroked) / len(drawn), 3) if drawn else 0.0,
@@ -391,6 +453,8 @@ def summarise(raw: dict, slide_w: float, slide_h: float, n_slides: int) -> dict:
                 statistics.median([r["width"] / slide_w for r in rules]), 2) if rules else None,
             "orientation": "horizontal" if sum(
                 1 for r in rules if r["width"] >= r["height"]) >= len(rules) / 2 else "vertical",
+            "accent_bars": len(accent_bars),
+            "border_art": len(border_art),
         },
         "fills": {
             "mix": dict(fills),
@@ -471,6 +535,35 @@ def derive_motifs(g: dict) -> list[dict]:
                             f"{r['weight_pt']}pt spanning about "
                             f"{r['median_length_frac']} of the slide, roughly "
                             f"{r['per_slide']} per slide. Reuse via d.rule()."})
+    elif r["count"] == 0:
+        out.append({"name": "no_rules", "count": 0,
+                    "note": "The template draws NO dividing rules. Do not add "
+                            "one, and never put a thin accent line under a "
+                            "heading: it is the clearest single tell of a "
+                            "machine-made slide."})
+    if r.get("border_art"):
+        out.append({"name": "border_art", "count": r["border_art"],
+                    "note": f"{r['border_art']} decorative bars repeat in the "
+                            f"same position across slides. This is framing "
+                            f"furniture, part of the deck's identity. "
+                            f"Reproduce it on every slide, but do NOT treat it "
+                            f"as licence to rule under headings."})
+    elif r.get("accent_bars", 0) >= 3:
+        out.append({"name": "accent_bars", "count": r["accent_bars"],
+                    "note": f"{r['accent_bars']} short decorative bars used as "
+                            f"accents rather than dividers. Keep them short "
+                            f"and deliberate."})
+
+    rich = g.get("richness") or {}
+    if rich.get("per_slide", 0) >= 3:
+        out.append({"name": "visually_dense", "count": rich["visual_elements"],
+                    "note": f"The template carries about "
+                            f"{rich['per_slide']} visual elements per slide "
+                            f"({rich.get('images_per_slide', 0)} images, "
+                            f"{rich.get('bands_per_slide', 0)} filled bands). "
+                            f"This is a RICH design. A sparse emulation of it "
+                            f"is not restraint, it is a different and worse "
+                            f"deck. Every slide needs real visual content."})
 
     im = g["images"]
     if im["count"]:
