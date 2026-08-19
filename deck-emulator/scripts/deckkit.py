@@ -95,7 +95,7 @@ class GraphicsError(ValueError):
 
 
 class Deck:
-    def __init__(self, spec_path, template=None, enforce=True):
+    def __init__(self, spec_path, template=None, enforce=True, assets=None):
         self.spec = json.loads(Path(spec_path).read_text(encoding="utf8"))
         self.enforce = enforce
         self.violations = []
@@ -142,6 +142,15 @@ class Deck:
         self.shadow_rate = fx.get("shadow_rate", 0.0)
         self.flat = self.shadow_rate < 0.05
         self.gfx_violations = []
+
+        # --- the template's own design assets, if assets.py has been run.
+        #     Numbers can describe typography and geometry well enough to
+        #     rebuild them. They cannot describe a Greek meander border or a
+        #     wave graphic, so imagery has to be carried across as files.
+        self.assets = {}
+        self.asset_dir = None
+        if assets:
+            self.load_assets(assets)
 
         if self.needs_template and not template:
             raise ValueError(
@@ -386,6 +395,114 @@ class Deck:
             except Exception:
                 pass
         return pic
+
+    # --------------------------------------------------------------- assets
+    def load_assets(self, manifest):
+        """Load the asset library written by assets.py.
+
+        Accepts the manifest path, the directory it wrote, or the parsed dict.
+        """
+        if isinstance(manifest, (str, Path)):
+            p = Path(manifest)
+            if p.is_dir():
+                # Directory of role subfolders, no manifest alongside.
+                self.asset_dir = p
+                self.assets = {}
+                for sub in sorted(p.iterdir()):
+                    if sub.is_dir():
+                        self.assets[sub.name] = sorted(
+                            str(f) for f in sub.iterdir() if f.is_file())
+                return self.assets
+            data = json.loads(p.read_text(encoding="utf8"))
+            self.asset_dir = p.parent
+        else:
+            data = manifest
+
+        by_role = {}
+        for a in data.get("assets", []):
+            if not a.get("reusable"):
+                continue
+            path = a.get("path")
+            if not path and self.asset_dir:
+                path = str(Path(self.asset_dir) / a["role"] / a["file"])
+            if path and Path(path).exists():
+                by_role.setdefault(a["role"], []).append(path)
+        self.assets = by_role
+        return by_role
+
+    def asset(self, role, i=0):
+        """One asset by role: background, border, motif, illustration, icon."""
+        group = self.assets.get(role) or []
+        return group[i % len(group)] if group else None
+
+    def background(self, s, which=0, path=None):
+        """Lay a full-bleed background image behind everything on a slide.
+
+        slide() has already painted a flat rectangle in the template's ground
+        colour. That rectangle would cover an image inserted beneath it, and
+        anything drawn between the two, so it is removed rather than layered
+        against. Anything already on the slide stays above the image.
+        """
+        img = path or self.asset("background", which)
+        if not img:
+            return None
+        tree = s.shapes._spTree
+        for shp in list(s.shapes):
+            try:
+                if (shp.shape_type == 1 and shp.width >= In(self.W * 0.99)
+                        and shp.height >= In(self.H * 0.99)
+                        and not getattr(shp, "has_text_frame", False)):
+                    tree.remove(shp._element)
+                    break
+                if (shp.width >= In(self.W * 0.99)
+                        and shp.height >= In(self.H * 0.99)
+                        and shp._element.tag.split("}")[-1] == "sp"
+                        and not (shp.text_frame.text or "").strip()):
+                    tree.remove(shp._element)
+                    break
+            except Exception:
+                continue
+        pic = s.shapes.add_picture(str(img), 0, 0,
+                                   width=In(self.W), height=In(self.H))
+        tree.remove(pic._element)
+        tree.insert(2, pic._element)
+        return pic
+
+    def border(self, s, top=True, bottom=True, height=None, which=0, path=None):
+        """Repeat the template's border art across the top and foot.
+
+        Framing furniture like this is most of what makes a deck recognisable
+        at a glance, and it is the first thing an emulation drops. Height
+        defaults to the art's own aspect at full slide width, because
+        squashing a patterned border is worse than omitting it.
+        """
+        img = path or self.asset("border", which)
+        if not img:
+            return None
+        h = height
+        if h is None and Image is not None:
+            try:
+                with Image.open(img) as im:
+                    iw, ih = im.size
+                h = self.W * (ih / iw)
+            except Exception:
+                h = 0.2
+        h = h or 0.2
+        out = []
+        if top:
+            out.append(s.shapes.add_picture(str(img), 0, 0,
+                                            width=In(self.W), height=In(h)))
+        if bottom:
+            out.append(s.shapes.add_picture(str(img), 0, In(self.H - h),
+                                            width=In(self.W), height=In(h)))
+        return h
+
+    def motif(self, s, cx, cy, size, role="illustration", which=0, path=None):
+        """Centre a piece of the template's own artwork, fitted to `size`."""
+        img = path or self.asset(role, which)
+        if not img:
+            return None
+        return self.art(s, img, cx, cy, size, size)
 
     def chart_style(self):
         """matplotlib rcParams bound to this template.
