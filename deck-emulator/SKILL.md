@@ -251,17 +251,63 @@ Full API in `reference/build.md`, graphics detail in `reference/graphics.md`.
 
 ## Stage 5 — Inspect
 
-**First the script.** It catches what eyes miss.
+**Run the whole loop in one command.** Build, audit, render and contact sheet:
+
+```bash
+python scripts/iterate.py build.py designspec.json out.pptx
+```
+
+This exists because the alternative is a correction loop that costs a full
+render per defect. Change a number, rebuild, render, open one slide, spot one
+problem, repeat. Twenty cycles to fix what one pass could have found.
+
+It prints timings, the full audit, and lays every slide onto a single contact
+sheet:
+
+```
+BUILD    2.4s  ok
+AUDIT    2.0s  PASSED
+RENDER  13.7s  16 slides
+SHEET    1.6s  4x4 -> out_sheet.png
+```
+
+**Look at the sheet before changing anything.** A sheet shows the defects that
+only exist in comparison: a card taller on one slide than another, an eyebrow
+that drifts, a slide half as full as its neighbours, a motif used three times
+out of sixteen so it reads as an accident. Inspecting slides one at a time
+hides all of these.
+
+List every defect across the whole deck, fix them together, then run again.
+
+Individual steps still exist when you want them:
 
 ```bash
 python scripts/audit.py out.pptx designspec.json --uservoice uservoice.json
+python scripts/render.py out.pptx -o render/
+python scripts/contactsheet.py render/ -o sheet.png --cols 4
 ```
 
-Checks embedded fonts survived, typefaces are used, canvas matches, word
-density **against a ceiling and a floor**, per-role ceilings, near-empty
+The audit checks embedded fonts survived, typefaces are used, canvas matches,
+word density **against a ceiling and a floor**, per-role ceilings, near-empty
 slides, margin bleed, palette drift, **voice drift**, **graphics drift**,
-**visual coverage**, **motif conformance** and **leftover placeholder text**.
-Exits non-zero on anything blocking.
+**visual coverage**, **motif conformance**, **leftover placeholder text** and
+**accessibility**. Exits non-zero on anything blocking.
+
+### Accessibility
+
+Contrast and type size are arithmetic, so they are checked here rather than
+left to an agent looking at a render. Navy text on a navy panel is invisible
+on a projector and entirely plausible in the code that produced it.
+
+- WCAG 2.1 AA contrast: 4.5:1 for normal text, 3.0:1 for large (18pt+, or
+  14pt+ bold)
+- Anything under 2:1 is treated as invisible and **fails**
+- Text under 7pt **fails**; prose under 10pt warns
+- Timid title-to-body size contrast warns
+
+The backdrop for each block is the smallest filled shape that actually covers
+it, so a caption inside a navy card is judged against the card rather than
+against the slide.
 
 Blocking failures are defects a reviewer would see:
 
@@ -353,6 +399,10 @@ scripts/deckkit.py              spec-bound drawing library
 scripts/check_plan.py           gate: plan.json against budget and voice
 scripts/render.py               pptx -> PNGs (PowerPoint COM, soffice fallback)
 scripts/audit.py                built deck vs spec, deterministic checks
+scripts/accessibility.py        contrast, type size, hierarchy
+scripts/assets.py               pull the template's own design imagery
+scripts/iterate.py              build + audit + render + sheet, one command
+scripts/contactsheet.py         every slide on one image, for QA
 scripts/specsheet.py            designspec.json -> a visual one-page sheet
 scripts/fixture.py              synthetic test template, for the smoke test
 scripts/selftest.py             optional end-to-end regression test

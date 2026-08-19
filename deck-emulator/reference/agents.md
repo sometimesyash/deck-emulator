@@ -232,6 +232,14 @@ items. Do not modify any files.
 
 Do not comment on the writing. Voice is checked separately against measurements
 of the template, and you cannot judge it from an image.
+
+Do not measure contrast by eye either. accessibility.py computes WCAG ratios
+from the file and reports anything below AA. Flag only text you can see is
+illegible in a way a ratio would miss, such as type over a busy photograph.
+
+You may be given a single contact sheet of every slide instead of separate
+images. Prefer it: defects like a card taller on one slide than another, or a
+motif used on three slides out of sixteen, only exist in comparison.
 ```
 
 ---

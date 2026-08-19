@@ -33,6 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from extract_design import extract  # reuse the same measurement code
+from accessibility import check as a11y_check
 from voice import compare as voice_compare
 
 TOL_DENSITY = 1.35     # allow 35% more words per slide than the template
@@ -333,6 +334,16 @@ def audit(built: Path, spec: dict, strict=False, uservoice: dict | None = None):
             + ", ".join(f"s{i} {t!r}" for i, t in left[:8])
             + ". Replace with real content, or remove the element. "
               "d.photo_slot() is for drafts and must not survive to a build.")
+
+    # ---- 11. ACCESSIBILITY. Contrast and type size are arithmetic, so they
+    #          are checked here rather than left to an agent looking at a
+    #          render. Navy text on a navy panel is invisible on a projector
+    #          and entirely plausible in the code that produced it.
+    a_fails, a_warns = a11y_check(got, spec)
+    fails.extend(a_fails)
+    warns.extend(a_warns)
+    if not a_fails and not a_warns:
+        info.append("accessibility: contrast and type size clear")
 
     return fails, warns, info
 
